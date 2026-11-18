@@ -42,7 +42,7 @@ Das Ergebnis eines CR sind **Anmerkungen an der PR**, keine Codeänderungen. Den
 2. **Jeden bisherigen Thread gegen den neuen Code prüfen.** Die Threads liefert `reviewThreads` per GraphQL (`id`, `isResolved`, `path`, erster Kommentar mit `pullRequestReview.databaseId`). Ergebnis im Chat: was erledigt ist, kurz zusammengefasst, und was offen oder neu ist, ausführlich mit `datei:zeile`.
 3. Den neuen Code genauso gründlich prüfen wie beim ersten Mal. Umbauten bringen oft neue Probleme, z. B. einen Hintergrundjob, der nie wieder beendet wird.
 4. Nur die offenen und neuen Punkte als neue Runde posten. Der Text des Reviews sagt kurz, auf welchem Stand geprüft wurde.
-5. **Erledigte Threads schließen**, wenn der Nutzer das möchte: mit `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`. Threads des Nutzers selbst nur schließen, wenn sie wirklich vollständig erledigt sind. Bei „FORBIDDEN“ siehe [Anmeldung](#anmeldung).
+5. **Erledigte Threads schließen**, wenn der Nutzer das möchte: mit `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`. Threads des Nutzers selbst nur schließen, wenn sie wirklich vollständig erledigt sind. Das braucht *Contents: Read and write*, siehe [Anmeldung](#anmeldung). Fehlt das Recht, eine Liste der erledigten Threads geben, damit der Nutzer sie selbst schließen kann.
 
 ## Roter Build
 
@@ -93,7 +93,7 @@ Das Review wird als JSON gebaut und mit `gh api -X POST repos/<owner>/<repo>/pul
   | *Contents: Read-only* | Dateien, Compare, Tarball |
   | *Actions: Read-only* | `gh run list/view`, Logs eines roten Builds |
   | *Commit statuses* bzw. *Checks: Read-only* | `gh pr checks` |
-  | unklar | `resolveReviewThread`: Mit den Rechten oben kommt „Resource not accessible by personal access token“. Vermutlich braucht es *Contents: Read and write*. Das erlaubt auch Pushen, deshalb dem Nutzer die Wahl lassen oder ihn die Threads selbst schließen lassen. |
+  | *Contents: Read and write* | Threads schließen (`resolveReviewThread`). *Pull requests: write* reicht dafür nicht, sonst kommt FORBIDDEN („Resource not accessible by personal access token“). Ein engeres Recht gibt es nicht. GitHub dokumentiert das nicht offiziell, mehrere Praxistests bestätigen es (github/gh-aw#35726, community discussion #44650). Das Recht erlaubt auch Pushen. Deshalb nicht darum bitten, sondern dem Nutzer sagen, dass er die Threads sonst selbst über „Resolve conversation“ schließt. |
 
   Bei einem 403 das fehlende Recht nennen und nicht mit anderen Wegen herumprobieren.
 - Anmelden lässt sich der Nutzer selbst, mit dem Token in der Zwischenablage, über das Eingabefeld der Session. Die `!`-Shell ist eine Bash:
