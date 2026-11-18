@@ -1,0 +1,2 @@
+# Shell-Skripte brauchen LF, sonst scheitert bash an den CR-Zeichen
+*.sh text eol=lf
