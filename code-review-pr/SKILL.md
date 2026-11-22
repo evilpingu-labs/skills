@@ -93,6 +93,7 @@ Das Review wird als JSON gebaut und mit `gh api -X POST repos/<owner>/<repo>/pul
   | *Contents: Read-only* | Dateien, Compare, Tarball |
   | *Actions: Read-only* | `gh run list/view`, Logs eines roten Builds |
   | *Commit statuses* bzw. *Checks: Read-only* | `gh pr checks` |
+  | *Issues: Read and write* | Issues anlegen, wenn Punkte außerhalb der PR ausgelagert werden. Ohne das Recht kommt „Resource not accessible by personal access token (createIssue)“. |
   | *Contents: Read and write* | Threads schließen (`resolveReviewThread`). *Pull requests: write* reicht dafür nicht, sonst kommt FORBIDDEN („Resource not accessible by personal access token“). Ein engeres Recht gibt es nicht. GitHub dokumentiert das nicht offiziell, mehrere Praxistests bestätigen es (github/gh-aw#35726, community discussion #44650). Das Recht erlaubt auch Pushen. Deshalb nicht darum bitten, sondern dem Nutzer sagen, dass er die Threads sonst selbst über „Resolve conversation“ schließt. |
 
   Bei einem 403 das fehlende Recht nennen und nicht mit anderen Wegen herumprobieren.
