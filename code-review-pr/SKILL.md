@@ -27,7 +27,7 @@ Das Ergebnis eines CR sind **Anmerkungen an der PR**, keine Codeänderungen. Den
    - **Fehler:** Korrektheit, Nebenläufigkeit, Sicherheit, Fehlerbehandlung. Dafür kann der eingebaute Skill `code-review` mit der PR als Ziel laufen. Seine Funde trotzdem selbst am Code nachprüfen, bevor sie in die PR gehen.
    - **Taugt es für seinen Zweck:** Was für die Plattform typisch ist, siehe [references/pruefliste.md](references/pruefliste.md). Bei der Frage „ist das eine gute App?“ ist das der Schwerpunkt.
 
-4. **Ergebnis im Chat zeigen**, auf Deutsch, nach Schwere sortiert, jeweils mit `datei:zeile`. Dazu sagen, was nur aus dem Lesen des Codes stammt und was gebaut oder getestet wurde, und ob die PR wirklich die geprüfte ist. Ist die Zuordnung nicht sicher, offen sagen und nicht raten.
+4. **Ergebnis im Chat zeigen**, auf Deutsch, nach Schwere sortiert, jeweils mit Bewertung nach [Bewertung](#bewertung) und `datei:zeile`. Dazu sagen, was nur aus dem Lesen des Codes stammt und was gebaut oder getestet wurde, und ob die PR wirklich die geprüfte ist. Ist die Zuordnung nicht sicher, offen sagen und nicht raten.
 
 5. **An die PR hängen**, sobald der Nutzer das möchte. Ein „ja“ oder „häng das an die PR“ reicht. Ohne diese Zustimmung nichts posten, denn ein Post erscheint öffentlich unter seinem Account.
    - Standard ist **ein Review mit Inline-Kommentaren an den Dateien**, jeder Punkt mit Änderungsvorschlag, wo es geht. Ein Sammelkommentar nur, wenn der Nutzer das ausdrücklich will.
@@ -35,6 +35,42 @@ Das Ergebnis eines CR sind **Anmerkungen an der PR**, keine Codeänderungen. Den
    - Format und Fallstricke: siehe [Review posten](#review-posten).
 
 6. **Kurz berichten:** Link zum Review, Anzahl der Kommentare, welche Vorschläge zusammengehören, und was ungetestet ist.
+
+## Bewertung
+
+Jede Anmerkung bekommt **eine Kategorie und eine Schwere**. Sie stehen am Anfang des Titels, im Chat wie an der PR: `**[Bug · hoch] Slot bleibt bei anderen Typen leer**`.
+
+| Kategorie | Worum es geht |
+|---|---|
+| Bug | Code tut nicht, was er soll: falsche Werte, falsche Logik, Absturz |
+| Sicherheit | Geheimnisse im Repo, fehlende Prüfung von Eingaben, exportierte Komponenten ohne Schutz, Signierung |
+| Robustheit | Fehlerbehandlung, Nebenläufigkeit, Verhalten bei Netzwerkfehlern, Timeouts, Retry |
+| Performance | unnötige Arbeit, Blockieren des Main-Threads, Akku, Speicher |
+| Wartbarkeit | toter Code, Duplikate, unklare Struktur, fehlende Tests, vermischte Änderungen in einem Commit |
+| Zweck/UX | Was Nutzer sehen: leere oder irreführende Anzeigen, Plattform-Konventionen (siehe Prüfliste) |
+| Konvention | Regeln aus `CLAUDE.md` usw., Benennung, Kommentarsprache, Stil |
+
+| Schwere | Bedeutung |
+|---|---|
+| kritisch | Datenverlust, Sicherheitslücke, Absturz, Build kaputt |
+| hoch | Eine Funktion ist falsch oder fehlt für einen typischen Fall |
+| mittel | Randfall, oder ein Wartbarkeitsproblem mit absehbaren Folgen |
+| niedrig | Kleinigkeit, Geschmack, kosmetisch |
+
+- Passen zwei Kategorien, die nehmen, die die Ursache am besten beschreibt. Beispiel: Ein leerer Slot ist ein Bug, wenn der Code fehlerhaft ist, aber Zweck/UX, wenn er wie gewollt arbeitet und die Anzeige nur ungünstig ist.
+- Die Schwere bemisst sich an den Folgen für Nutzer und Projekt, nicht am Aufwand der Korrektur.
+- Unsicher bei der Schwere: die niedrigere nehmen und im Text sagen, was sie erhöhen würde.
+- Der Text des Reviews fasst die Bewertung in einer Tabelle zusammen, nur mit Zeilen für Kategorien, die vorkommen:
+
+  ```
+  | Kategorie   | kritisch | hoch | mittel | niedrig |
+  |-------------|----------|------|--------|---------|
+  | Bug         |          | 1    |        |         |
+  | Robustheit  |          |      | 2      |         |
+  ```
+
+  Punkte im Text des Reviews, also außerhalb des Diffs, zählen mit.
+- In der Folgerunde bekommen offene und neue Punkte ihre Bewertung erneut. Die Schwere kann sich ändern, wenn ein Umbau einen Punkt wichtiger macht. Das dann kurz sagen.
 
 ## Folgerunde: „der Entwickler hat das behoben, schau noch mal“
 
@@ -60,10 +96,10 @@ Das Review wird als JSON gebaut und mit `gh api -X POST repos/<owner>/<repo>/pul
 {
   "commit_id": "<headRefOid>",
   "event": "COMMENT",
-  "body": "Kurzer Überblick. Vorschläge sind aus dem Code abgeleitet, nicht gebaut.",
+  "body": "Kurzer Überblick mit Bewertungstabelle. Vorschläge sind aus dem Code abgeleitet, nicht gebaut.",
   "comments": [
     {"path": "app/src/Foo.kt", "start_line": 10, "line": 12, "side": "RIGHT", "start_side": "RIGHT",
-     "expect": "fun foo(", "body": "**Titel**\n\nWarum.\n\n```suggestion\n<Ersatz für Zeile 10–12>\n```"}
+     "expect": "fun foo(", "body": "**[Bug · hoch] Titel**\n\nWarum.\n\n```suggestion\n<Ersatz für Zeile 10–12>\n```"}
   ]
 }
 ```
