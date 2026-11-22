@@ -110,6 +110,7 @@ Das Review wird als JSON gebaut und mit `gh api -X POST repos/<owner>/<repo>/pul
 - **Zusammengehörige Vorschläge passend halten:** Ändert ein Vorschlag eine Signatur, einen Namen oder einen Typ, müssen alle anderen Vorschläge genau diese neue Form verwenden. Das gilt auch für Umbenennungen, die an anderer Stelle angemerkt werden. Wurde z. B. ein falscher Produktname angemerkt, darf er in den eigenen Vorschlägen nicht wieder auftauchen. Im Kommentar sagen, welche Vorschläge nur zusammen kompilieren.
 - Nötige Imports und neue Abhängigkeiten nennen. Was nicht in eine Suggestion passt, z. B. neue Dateien, als Code-Block mitgeben.
 - Kommentare schreiben in der Sprache und nach den Regeln des Repos. Ohne Vorgabe auf Deutsch, mit korrekten Umlauten.
+- **Anmerkungen kurz fassen.** Ein Inline-Kommentar besteht aus Titel mit Bewertung, ein bis drei Sätzen zu Problem und Folge, und dem Vorschlag. Keine Herleitung, wie der Fehler gefunden wurde, keine Wiederholung dessen, was der Code ohnehin zeigt, und keine Alternativen, die nicht empfohlen werden. Code nur so weit zeigen, wie er sich ändert, den Rest mit `// … unverändert …` abkürzen. Der Text des Reviews hat höchstens ein paar Zeilen plus Bewertungstabelle. Punkte außerhalb des Diffs stehen dort je in einem Satz mit `datei:zeile`. Hinweise wie „aus dem Code abgeleitet, nicht gebaut“ einmal im Text des Reviews, nicht in jedem Kommentar.
 
 ### Fallstricke
 
