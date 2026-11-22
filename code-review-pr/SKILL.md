@@ -1,5 +1,5 @@
 ---
-name: cr
+name: code-review-pr
 description: Code-Review (CR) einer GitHub-Pull-Request mit Anmerkungen direkt an der PR – inline an den Dateien, mit Änderungsvorschlägen (suggestion), gepostet per gh. Verwenden, wenn der Nutzer ein CR/Review zu einer PR möchte, eine PR-URL (github.com/<owner>/<repo>/pull/<nr>) oder PR-Nummer schickt – auch einen nackten Link ohne weiteren Text –, fragt ob eine PR bzw. App "gut" ist, Anmerkungen an eine PR hängen, ergänzen oder korrigieren will – auch wenn er nur "schau dir mal PR 57 an" oder "mach nen CR" schreibt.
 ---
 

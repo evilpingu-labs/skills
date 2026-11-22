@@ -6,7 +6,7 @@ Sammlung von Skills für [Claude Code](https://claude.com/claude-code). Jeder Un
 |---|---|
 | [anno117-spielstand](anno117-spielstand/) | Anno-117-Spielstände lesen und bearbeiten |
 | [claude-code-sandbox](claude-code-sandbox/) | Claude Code unter einem eingeschränkten Windows-Nutzer betreiben |
-| [cr](cr/) | Code-Review von GitHub-PRs, Anmerkungen inline mit Änderungsvorschlägen an die PR |
+| [code-review-pr](code-review-pr/) | Code-Review von GitHub-PRs, Anmerkungen inline mit Änderungsvorschlägen an die PR |
 
 ## Einbinden
 
@@ -16,12 +16,12 @@ Den Ordner eines Skills nach `~/.claude/skills/` kopieren oder dorthin verlinken
 mklink /J "%USERPROFILE%\.claude\skills\anno117-spielstand" "<Repo>\anno117-spielstand"
 ```
 
-Für `cr` gibt es zusätzlich einen optionalen Hook: [`cr/hooks/pr-link-cr.sh`](cr/hooks/pr-link-cr.sh) sorgt dafür, dass Claude den Skill startet, sobald ein GitHub-PR-Link im Prompt steht. Einbinden in `~/.claude/settings.json`:
+Für `code-review-pr` gibt es zusätzlich einen optionalen Hook: [`code-review-pr/hooks/pr-link-code-review-pr.sh`](code-review-pr/hooks/pr-link-code-review-pr.sh) sorgt dafür, dass Claude den Skill startet, sobald ein GitHub-PR-Link im Prompt steht. Einbinden in `~/.claude/settings.json`:
 
 ```json
 "hooks": {
   "UserPromptSubmit": [
-    { "hooks": [ { "type": "command", "command": "bash ~/.claude/skills/cr/hooks/pr-link-cr.sh", "timeout": 5 } ] }
+    { "hooks": [ { "type": "command", "command": "bash ~/.claude/skills/code-review-pr/hooks/pr-link-code-review-pr.sh", "timeout": 5 } ] }
   ]
 }
 ```
