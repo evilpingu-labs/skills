@@ -842,10 +842,12 @@ $main = {
         if ($desktopStatus -in 'Available', 'AlreadyAvailable', 'NeedsSignIn') {
             $desktopLinkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude Desktop.lnk'
             $desktopLinkExisted = Test-Path -LiteralPath $desktopLinkPath
-            $iconPath = Join-Path $localFolder 'claude-desktop.ico'
+            # New name: Explorer caches link icons by path and would keep showing the old, gray one.
+            $iconPath = Join-Path $localFolder 'claude-desktop-color.ico'
+            Remove-Item -LiteralPath (Join-Path $localFolder 'claude-desktop.ico') -Force -ErrorAction SilentlyContinue
             $package = @(Get-SandboxDesktopPackages | Sort-Object -Property { [version]($_.FullName -split '_')[1] } -Descending) | Select-Object -First 1
             $iconLocation = "$pwshExe,0"
-            if ($package -and (Save-SandboxDesktopIcon -Executable $package.Executable -Destination $iconPath)) { $iconLocation = "$iconPath,0" }
+            if ($package -and $package.Logo -and (Save-SandboxDesktopIcon -Logo $package.Logo -Destination $iconPath)) { $iconLocation = "$iconPath,0" }
             $desktopLink = $shell.CreateShortcut($desktopLinkPath)
             $desktopLink.TargetPath = $pwshExe
             $desktopLink.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $localFolder 'Start-ClaudeTerminal.ps1')`" -Desktop"
