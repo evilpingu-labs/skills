@@ -5,7 +5,8 @@ Runs Claude Code under a restricted Windows account (default name `claude-code`)
 - No administrator rights, no other groups than Users.
 - Access only to Windows folders, its own profile, a `claude` folder (full control), your Git folder (read and write) and detected toolchains (read). Other volumes and non-Windows folders on the system drive are locked, including the profiles of other accounts. Removable storage is blocked by policy.
 - A desktop link opens a terminal as that account in the `claude` folder, without a password prompt.
-- A firewall rule blocks Claude for **your own** account, so Claude only reaches the network from the restricted account.
+- Optional: the Claude desktop app for that account, with a second desktop link, **Claude Desktop**, that opens it as that account. The script asks, default No.
+- A firewall rule blocks Claude for **your own** account, so Claude only reaches the network from the restricted account. This includes the Claude desktop app.
 
 Works on any Windows 10 or 11, with or without Claude, Git or PowerShell 7 installed. No drive letters or paths are assumed. Instructions for Claude: [SKILL.md](SKILL.md).
 
@@ -58,6 +59,8 @@ For repeat runs and uninstalling, use the copy in `%ProgramData%\ClaudeSandbox\i
 | `-AllowPath` | Extra read access, separated by `;` |
 | `-RemoveAllowPath` | Takes back an `-AllowPath`, separated by `;` |
 | `-SkipAclScan` | Skips checking every object on a repeat run and keeps the last result, see below |
+| `-DesktopApp` | Installs the Claude desktop app for the target user without asking |
+| `-SkipDesktopApp` | Leaves the Claude desktop app out without asking and removes the **Claude Desktop** link. An app already installed for the target user stays |
 | `-AclTestOnly` | Trial run, see below |
 | `-WhatIf` | Lists the steps only. This does not test any permission |
 
@@ -74,6 +77,27 @@ Lists use `;` because `pwsh -File` passes `a,b` as one string.
 After the run, double-click **Claude Terminal**, run `claude` and sign in. Sign in to GitHub on the first push.
 
 The link opens Windows Terminal if it is available for the target user. Packages are registered per account, usually at the first interactive sign-in, so the installation registers an installed Windows Terminal for the target user and adds `wt` to its PATH. If Windows Terminal is not installed or cannot be registered, a plain console window opens instead. The script does not install Windows Terminal itself. Signing in once with the target account usually fixes a failed registration.
+
+## Claude desktop app
+
+The desktop app is optional. The first run asks whether to install it, default No, and later runs keep that answer. `-DesktopApp` or `-SkipDesktopApp` change it without asking. Without the app, you only get **Claude Terminal**.
+
+If chosen, the installation makes the Claude desktop app available for the target user and puts **Claude Desktop** on your desktop. A double-click opens the app as the target user, without a password prompt, with its own sign-in and data in that account's profile. Sign in there once.
+
+A standard user cannot install the app itself: the MSIX registers a Windows service for Cowork. So the script works as administrator:
+
+1. If the app is already registered for the target user, nothing changes.
+2. If the package is already on the machine, for example for your own account, the target user registers it. No download.
+3. Otherwise the script downloads the official MSIX from `claude.ai` into a folder only administrators can read, checks its signature for `Anthropic, PBC`, provisions it machine-wide with `Add-AppxProvisionedPackage`, and deletes the file. The target user then registers it.
+4. As soon as the target user has the app, the provisioning is removed again, so other accounts, yours included, do not get it at their next sign-in.
+
+If the target user cannot register the app itself, the script warns and keeps the provisioning. Sign in once with that account through switch user, which registers it, sign out, and run the script again with `-SkipAclScan`.
+
+The link starts the app through its execution alias `claude-desktop.exe`, the same way Windows Terminal starts for the target user, and otherwise through the Windows activation API. The app updates itself.
+
+The firewall blocks the desktop app and its helper programs for **your own** account, also a copy you installed yourself. The program files are shared by all accounts, the rules only apply to yours. After an update, the new version stays unblocked for your account until the next check, up to 15 minutes. Cowork needs the Windows feature Virtual Machine Platform, which the script does not enable.
+
+**Profile keeper.** Both links first start a hidden, idle Windows PowerShell as the target user, once per Windows session. Secondary Logon unloads the target user's profile when the last process it started ends. With packaged apps, a system service keeps parts of that registry open, the unload fails halfway, and every later start fails with Windows error 5 or gets a temporary profile until you sign out. The idle process keeps the profile loaded and ends when you sign out. The installation lists it among the processes of the target user that have to end.
 
 Show the stored password in your own terminal, not in Claude:
 
@@ -305,7 +329,7 @@ Run from `%ProgramData%\ClaudeSandbox\install\`:
 Start-Process "$env:ProgramFiles\PowerShell\7\pwsh.exe" -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$env:ProgramData\ClaudeSandbox\install\Uninstall-ClaudeSandbox.ps1`""
 ```
 
-Tasks stop first, then entries of the target user, firewall rules, policy, link and the sandbox folders are removed. Deleting the user is a separate question, default No; if it stays, its password file stays too.
+Tasks stop first, then entries of the target user, firewall rules, policy, both links, a provisioning of the desktop app left by the script, and the sandbox folders are removed. Deleting the user is a separate question, default No; if it stays, its password file and its desktop app stay too. If it is deleted, its desktop app is removed first.
 
 Not reverted: ownership moved to Administrators (the script saves the list as `ClaudeSandbox-ownership-*.log` in your profile). Subfolders without inheritance in the Git and `claude` folders keep their entries.
 
@@ -315,7 +339,8 @@ Not reverted: ownership moved to Administrators (the script saves the list as `C
 - **Shared repositories.** What the target user places in a repository, such as hooks or scripts, can run under your account when you work there.
 - **The password.** Any process under your account can decrypt it. That is the price of starting without a prompt.
 - **Network.** The target user keeps full network access, including LAN, localhost services and UNC paths. Shares it can reach are not covered by any of this.
-- **Firewall gaps.** Not blocked for your account: the Claude desktop app and programs Claude starts, such as `git` or `curl`. New Claude versions stay unblocked until the next check, up to 15 minutes.
+- **Firewall gaps.** Not blocked for your account: programs Claude starts, such as `git` or `curl`, and the Cowork service `CoworkVMService`, which runs as SYSTEM for all accounts. New Claude versions, of the CLI and of the desktop app, stay unblocked until the next check, up to 15 minutes.
+- **Desktop app.** Its package installs a service that runs as SYSTEM. The app runs on your desktop like the terminal, with the same limits of a shared desktop.
 - **Unlocked volumes** stay open for up to 15 minutes plus the duration of Phase 1. A volume can also wait for the ones before it.
 - **Deep changes.** An allow set later deep inside a protected tree is only found by a new installation run.
 - **Script origin.** Installing from the repository takes over earlier manipulation of the scripts. The copy to `install\` only protects from then on.

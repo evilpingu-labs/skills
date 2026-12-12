@@ -9,6 +9,8 @@ param(
     [string]$AllowPath,
     [string]$RemoveAllowPath,
     [switch]$SkipAclScan,
+    [switch]$DesktopApp,
+    [switch]$SkipDesktopApp,
     [switch]$AclTestOnly,
     [string]$SandboxResume,
     [Parameter(ValueFromRemainingArguments)][string[]]$UnknownArguments
@@ -48,6 +50,7 @@ function Add-ReportWarning {
 }
 
 if ($UnknownArguments) { Stop-WithError "Unknown argument: $($UnknownArguments -join ' ')" }
+if ($DesktopApp -and $SkipDesktopApp) { Stop-WithError 'Use either -DesktopApp or -SkipDesktopApp, not both.' }
 
 Import-Module (Join-Path $PSScriptRoot 'ClaudeSandbox.psm1') -Force -DisableNameChecking
 
@@ -70,7 +73,7 @@ function Restart-Installation {
     $parameters = @{
         UserName = $UserName; ClaudeDrive = $ClaudeDrive; GitPath = $GitPath; Volumes = $Volumes
         AllowPath = $AllowPath; RemoveAllowPath = $RemoveAllowPath
-        SkipAclScan = [bool]$SkipAclScan; AclTestOnly = [bool]$AclTestOnly; WhatIf = $isWhatIf
+        SkipAclScan = [bool]$SkipAclScan; DesktopApp = [bool]$DesktopApp; SkipDesktopApp = [bool]$SkipDesktopApp; AclTestOnly = [bool]$AclTestOnly; WhatIf = $isWhatIf
     }
     $encoded = ConvertTo-SandboxResumeArgument -Parameters $parameters -UsedRestartReasons (@($usedReasons) + $Reason)
     & (Join-Path $PwshFolder 'pwsh.exe') -NoLogo -NoProfile -ExecutionPolicy Bypass -File $ScriptPath -SandboxResume $encoded
@@ -157,7 +160,7 @@ if ($isWhatIf) {
     } else {
         @('ensure Secondary Logon and Git', "create or update user '$UserName', store its password with DPAPI", 'restrict its groups', 'create the claude folder, grant the Git folder',
           'lock all fixed volumes and non-Windows folders on the system drive', 'block removable storage for the user', 'install Claude for the user if missing',
-          'create the desktop link', 'test and add the firewall rules, register the scheduled tasks', 'run the self-test')
+          'provision the Claude desktop app and register it for the user, if chosen', 'create the desktop links', 'test and add the firewall rules, register the scheduled tasks', 'run the self-test')
     }
     foreach ($step in $steps) { Write-Host " - $step" }
     if ($existingUser) {
@@ -368,6 +371,14 @@ $main = {
         $gitName = Read-SandboxValue -Prompt 'Git user.name for the target user' -Default ([string](& $gitExe config --global --get user.name 2>$null))
         $gitEmail = Read-SandboxValue -Prompt 'Git user.email for the target user' -Default ([string](& $gitExe config --global --get user.email 2>$null))
     }
+    # Optional, default No. A switch wins, otherwise the answer of the last run is kept, so a repeat run does not ask again.
+    $installDesktop = $false
+    if (-not $AclTestOnly) {
+        if ($SkipDesktopApp) { $installDesktop = $false }
+        elseif ($DesktopApp) { $installDesktop = $true }
+        elseif ($prior -and $prior.ContainsKey('InstallDesktopApp')) { $installDesktop = [bool]$prior.InstallDesktopApp }
+        else { $installDesktop = Read-SandboxYesNo -Prompt 'Also install the Claude desktop app for the target user? It downloads about 320 MB, and Cowork in it runs a virtual machine that needs a lot of memory' }
+    }
     if ($shadowCount -gt 0 -and -not $AclTestOnly) {
         $deleteShadowCopies = Read-SandboxYesNo -Prompt "$shadowCount shadow copies exist. They keep old, possibly more open permissions. Delete ALL of them? This also removes those restore points"
     }
@@ -518,6 +529,7 @@ $main = {
         ExecutorSid = $executorSid; ExecutorProfile = $executorProfile; TargetProfile = $targetProfile
         ClaudePath = $claudePath; GitPath = $finalGit; AllowPaths = @($allowFinal); WritePaths = @($writeFinal); Toolchains = $uniqueToolchains
         VolumeKeys = $volumeKeys; FirewallVerified = $false; PwshPath = $machinePwsh
+        DesktopProvisioned = [bool]($prior -and $prior.DesktopProvisioned); InstallDesktopApp = [bool]$installDesktop
     }
     Write-SandboxJson -Path $layout.ConfigPath -Value $config
 
@@ -726,6 +738,39 @@ $main = {
         }
         if (-not $hiveOk) { Add-ReportWarning 'The registry of the target user could not be loaded: removable storage is not blocked and PATH was not extended. Run the script again.'; $script:ExitCode = 1 }
 
+        # ---- Step 13a: Claude desktop app ----------------------------------------------------------------
+        $desktopStatus = 'Skipped'
+        if (-not $installDesktop) {
+            Write-SandboxResult -Status Skipped -Message 'Claude desktop app not chosen. Add it later with -DesktopApp.'
+        } else {
+            Write-SandboxMessage -Level Step -Message 'Installing the Claude desktop app for the target user'
+            $desktop = Install-SandboxDesktopApp -Credential $credential -Layout $realLayout
+            $desktopStatus = $desktop.Status
+            if ($desktop.Provisioned) {
+                $config['DesktopProvisioned'] = $true
+                Write-SandboxResult -Status Changed -Message 'Claude desktop app downloaded, signature of Anthropic, PBC checked, and provisioned on this machine.'
+            }
+            switch ($desktopStatus) {
+                'AlreadyAvailable' { Write-SandboxResult -Status Unchanged -Message 'The Claude desktop app is already registered for the target user.' }
+                'Available' { Write-SandboxResult -Status Changed -Message 'The Claude desktop app is now registered for the target user.' }
+                'NeedsSignIn' { Add-ReportWarning "The Claude desktop app is provisioned, but '$UserName' could not register it itself. Sign in once with that account (switch user), sign out, then run the script again with -SkipAclScan." }
+                'DownloadFailed' { Add-ReportWarning 'The Claude desktop app could not be downloaded. Check the network and run the script again.' }
+                'SignatureInvalid' { Add-ReportWarning 'The downloaded Claude desktop app has no valid signature of Anthropic, PBC. It was deleted and not installed.' }
+                default { Add-ReportWarning 'The Claude desktop app could not be provisioned. Windows may block sideloaded packages, for example through AppLocker.' }
+            }
+            # Provisioning was only the way in for the target user. Removed, so other accounts, yours included,
+            # do not get the app at their next sign-in.
+            if ($config['DesktopProvisioned'] -and $desktopStatus -in 'Available', 'AlreadyAvailable') {
+                if (Remove-SandboxDesktopProvisioning) {
+                    $config['DesktopProvisioned'] = $false
+                    Write-SandboxResult -Status Changed -Message 'Provisioning of the Claude desktop app removed again, other accounts do not get it at sign-in.'
+                } else {
+                    Add-ReportWarning 'The provisioning of the Claude desktop app could not be removed. Other accounts get the app at their next sign-in, the firewall blocks it for yours.'
+                }
+            }
+            Write-SandboxJson -Path $layout.ConfigPath -Value $config
+        }
+
         # ---- Step 14 and 15: Git configuration ----------------------------------------------------------
         Write-SandboxMessage -Level Step -Message 'Configuring Git'
         $gitVersion = (Get-Item -LiteralPath $gitExe).VersionInfo.FileVersionRaw
@@ -767,7 +812,7 @@ $main = {
         }
 
         # ---- Step 16: desktop link ----------------------------------------------------------------------
-        Write-SandboxMessage -Level Step -Message 'Creating the desktop link'
+        Write-SandboxMessage -Level Step -Message 'Creating the desktop links'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Show-ClaudeStatus.ps1') -Destination $realLayout.Root -Force
         $starterTarget = Join-Path $localFolder 'Start-ClaudeTerminal.ps1'
         $starterSource = Join-Path $PSScriptRoot 'Start-ClaudeTerminal.ps1'
@@ -775,8 +820,10 @@ $main = {
         Copy-Item -LiteralPath $starterSource -Destination $localFolder -Force
         if ($starterSame) { Write-SandboxResult -Status Unchanged -Message 'The terminal starter is up to date.' }
         else { Write-SandboxResult -Status Changed -Message "Terminal starter updated: $starterTarget" }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-ClaudeDesktopApp.ps1') -Destination $realLayout.Root -Force
         Write-SandboxJson -Path (Join-Path $localFolder 'terminal.json') -Value @{
             ClaudePath = $claudePath; PwshPath = $machinePwsh; StatusScript = (Join-Path $realLayout.Root 'Show-ClaudeStatus.ps1')
+            DesktopScript = (Join-Path $realLayout.Root 'Start-ClaudeDesktopApp.ps1')
         }
         $pwshExe = Join-Path $machinePwsh 'pwsh.exe'
         $shell = New-Object -ComObject WScript.Shell
@@ -791,6 +838,30 @@ $main = {
         $link.Save()
         if ($linkExisted) { Write-SandboxResult -Status Unchanged -Message "The desktop link already exists, its settings were refreshed: $linkPath" }
         else { Write-SandboxResult -Status Changed -Message "Desktop link created: $linkPath" }
+
+        if ($desktopStatus -in 'Available', 'AlreadyAvailable', 'NeedsSignIn') {
+            $desktopLinkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude Desktop.lnk'
+            $desktopLinkExisted = Test-Path -LiteralPath $desktopLinkPath
+            $iconPath = Join-Path $localFolder 'claude-desktop.ico'
+            $package = @(Get-SandboxDesktopPackages | Sort-Object -Property { [version]($_.FullName -split '_')[1] } -Descending) | Select-Object -First 1
+            $iconLocation = "$pwshExe,0"
+            if ($package -and (Save-SandboxDesktopIcon -Executable $package.Executable -Destination $iconPath)) { $iconLocation = "$iconPath,0" }
+            $desktopLink = $shell.CreateShortcut($desktopLinkPath)
+            $desktopLink.TargetPath = $pwshExe
+            $desktopLink.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $localFolder 'Start-ClaudeTerminal.ps1')`" -Desktop"
+            $desktopLink.WorkingDirectory = $localFolder
+            $desktopLink.IconLocation = $iconLocation
+            $desktopLink.Description = "Claude desktop app as $UserName"
+            $desktopLink.Save()
+            if ($desktopLinkExisted) { Write-SandboxResult -Status Unchanged -Message "The desktop link of the app already exists, its settings were refreshed: $desktopLinkPath" }
+            else { Write-SandboxResult -Status Changed -Message "Desktop link of the app created: $desktopLinkPath" }
+        } elseif (-not $installDesktop) {
+            $desktopLinkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude Desktop.lnk'
+            if (Test-Path -LiteralPath $desktopLinkPath) {
+                Remove-Item -LiteralPath $desktopLinkPath -Force
+                Write-SandboxResult -Status Changed -Message "Desktop link of the app removed, the app was not chosen: $desktopLinkPath"
+            }
+        }
 
         # ---- Step 17: firewall and tasks ----------------------------------------------------------------
         Write-SandboxMessage -Level Step -Message 'Testing the firewall block and registering the tasks'
@@ -904,7 +975,7 @@ $main = {
                 if (@($reachable | Where-Object { Test-SandboxPathWithin -Path $expanded -Base $_ }).Count -eq 0) { Write-SandboxMessage -Message "Note: the PATH entry $expanded is locked for the target user. Release it with -AllowPath if needed." }
             } catch { Add-ReportWarning "PATH folder $entry could not be checked ($($_.Exception.GetType().Name))." }
         }
-        Write-SandboxMessage -Message 'Not blocked by the firewall on purpose: the Claude desktop app and programs that Claude starts (git, curl).'
+        Write-SandboxMessage -Message 'Not blocked by the firewall on purpose: programs that Claude starts (git, curl) and the virtual machine of Cowork.'
         Write-SandboxMessage -Message 'System Volume Information and $RECYCLE.BIN keep only the deny from the volume root, their content is not checked one by one.'
     }
 
@@ -933,6 +1004,7 @@ $main = {
     if (-not $AclTestOnly) {
         Write-Host ''
         Write-Host 'Next: double-click "Claude Terminal" on your desktop, run claude and sign in. Sign in to GitHub on the first push.'
+        if ($desktopStatus -in 'Available', 'AlreadyAvailable') { Write-Host 'The Claude desktop app opens as the target user with "Claude Desktop" on your desktop. Sign in there once as well.' }
     }
 }
 
