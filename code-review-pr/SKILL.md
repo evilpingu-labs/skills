@@ -1,11 +1,13 @@
 ---
 name: code-review-pr
-description: Code-Review (CR) einer GitHub-Pull-Request mit Anmerkungen direkt an der PR – inline an den Dateien, mit Änderungsvorschlägen (suggestion), gepostet per gh. Verwenden, wenn der Nutzer ein CR/Review zu einer PR möchte, eine PR-URL (github.com/<owner>/<repo>/pull/<nr>) oder PR-Nummer schickt – auch einen nackten Link ohne weiteren Text –, fragt ob eine PR bzw. App "gut" ist, Anmerkungen an eine PR hängen, ergänzen oder korrigieren will – auch wenn er nur "schau dir mal PR 57 an" oder "mach nen CR" schreibt.
+description: Code-Review (CR) einer GitHub-Pull-Request oder GitLab-Merge-Request mit Anmerkungen direkt an der PR/MR – inline an den Dateien, mit Änderungsvorschlägen (suggestion), gepostet per gh bzw. glab. Verwenden, wenn der Nutzer ein CR/Review zu einer PR oder MR möchte, eine PR-URL (github.com/<owner>/<repo>/pull/<nr>), eine MR-URL (<host>/<gruppe>/<projekt>/-/merge_requests/<nr>) oder eine PR-/MR-Nummer schickt – auch einen nackten Link ohne weiteren Text –, fragt ob eine PR/MR bzw. App "gut" ist, Anmerkungen an eine PR/MR hängen, ergänzen oder korrigieren will – auch wenn er nur "schau dir mal PR 57 an" oder "mach nen CR" schreibt.
 ---
 
-# Code-Review von Pull Requests
+# Code-Review von Pull Requests und Merge Requests
 
 `<Skill>` steht für den Ordner dieser Datei.
+
+**GitHub oder GitLab:** Die Plattform am Link erkennen: `github.com/…/pull/<nr>` ist GitHub, `<host>/…/-/merge_requests/<nr>` ist GitLab, auch auf einer eigenen Instanz. Ohne Link zeigt `git remote -v` im Repo, wohin es gehört. Die Befehle in dieser Datei sind für GitHub. Bei GitLab gelten Ablauf, Bewertung und die Regeln zum Schreiben genauso, Befehle, Format zum Posten, Fallstricke und Rechte stehen dann in [references/gitlab.md](references/gitlab.md). „PR“ steht in diesem Skill auch für eine MR.
 
 Das Ergebnis eines CR sind **Anmerkungen an der PR**, keine Codeänderungen. Den Code ändert der Autor der PR. Deshalb in diesem Kontext keine Branches, Worktrees oder Commits anlegen und nichts „schnell selbst fixen“. Das gilt auch für Ergänzungen wie einen fehlenden CI-Workflow: Der kommt als Anmerkung mit fertigem Inhalt. Nur wenn der Nutzer ausdrücklich sagt, dass Claude selbst umsetzen soll, gilt etwas anderes.
 
