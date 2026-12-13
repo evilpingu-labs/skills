@@ -188,13 +188,21 @@ try {
             if ($policy) { try { $policy.DeleteValue('Deny_All', $false) } finally { $policy.Dispose() } }
         }
         if (-not $hiveOk) { Write-Host 'WARNING: The removable storage policy of the target user could not be removed.' -ForegroundColor Yellow; $exitCode = 2 }
-        $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude Terminal.lnk'
-        if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
+        foreach ($name in 'Claude Terminal.lnk', 'Claude Desktop.lnk') {
+            $link = Join-Path ([Environment]::GetFolderPath('Desktop')) $name
+            if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
+        }
+        if ($config.DesktopProvisioned) {
+            if (Remove-SandboxDesktopProvisioning) { Write-Host 'Provisioning of the Claude desktop app removed.' }
+            else { Write-Host 'WARNING: The provisioning of the Claude desktop app could not be removed.' -ForegroundColor Yellow; $exitCode = 2 }
+        }
 
         $localFolder = Join-Path $env:LOCALAPPDATA 'ClaudeSandbox'
         $removeUser = Read-SandboxYesNo -Prompt "Also delete the user '$($config.UserName)' and its profile? Its files in the profile are lost"
         if ($removeUser) {
             foreach ($process in Get-SandboxUserProcesses -Sid $targetSid) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+            # Before the account is gone: a registration of a deleted user stays behind in the package store.
+            if (-not (Remove-SandboxDesktopForUser -Sid $targetSid)) { Write-Host 'WARNING: The Claude desktop app could not be removed for the user.' -ForegroundColor Yellow; $exitCode = 2 }
             $profileEntry = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$targetSid'" -ErrorAction SilentlyContinue
             if ($profileEntry) { Remove-CimInstance -InputObject $profileEntry -ErrorAction SilentlyContinue }
             if (Get-LocalUser -SID $targetSid -ErrorAction SilentlyContinue) { Remove-LocalUser -SID $targetSid }
@@ -203,6 +211,7 @@ try {
             # Without this file the password of the remaining user would be lost.
             Get-ChildItem -LiteralPath $localFolder -File | Where-Object { $_.Name -ne 'credential.xml' } | Remove-Item -Force
             Write-Host "The stored password stays in $localFolder because the user remains."
+            Write-Host 'The Claude desktop app stays registered for the user.'
         }
         # Last: this script itself may run from install\.
         Remove-Item -LiteralPath $realLayout.Root -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,6 +1,6 @@
 ---
 name: claude-code-sandbox
-description: Set up, check or remove a restricted Windows account that runs Claude Code - no admin rights, access only to Windows folders, its profile, a claude folder and the Git folder, a desktop link without password prompt, and a firewall block for Claude in the executing account. Use when the user wants to install, repair, extend (-AllowPath) or uninstall this sandbox on Windows.
+description: Set up, check or remove a restricted Windows account that runs Claude Code and the Claude desktop app - no admin rights, access only to Windows folders, its profile, a claude folder and the Git folder, desktop links for terminal and desktop app without password prompt, and a firewall block for Claude in the executing account. Use when the user wants to install, repair, extend (-AllowPath) or uninstall this sandbox on Windows.
 ---
 
 # Claude Code sandbox for Windows
@@ -18,11 +18,12 @@ description: Set up, check or remove a restricted Windows account that runs Clau
 
 | Path | Purpose |
 |---|---|
-| `scripts/Install-ClaudeSandbox.ps1` | Installation, repeat runs, `-AllowPath`, `-RemoveAllowPath`, `-AclTestOnly` |
+| `scripts/Install-ClaudeSandbox.ps1` | Installation, repeat runs, `-AllowPath`, `-RemoveAllowPath`, `-DesktopApp`, `-SkipDesktopApp` (desktop app is optional, asked once, default No), `-AclTestOnly` |
 | `scripts/Grant-ClaudeSandboxPath.ps1` | Release more folders later or take a release back, read or read and write, without a full run |
 | `scripts/Uninstall-ClaudeSandbox.ps1` | Removal, also of a trial run with `-AclTestOnly` |
 | `scripts/Update-ClaudeSandbox.ps1` | Scheduled follow-up as SYSTEM, modes `Check`, `Root`, `Scan` |
-| `scripts/Start-ClaudeTerminal.ps1` | Starter behind the desktop link, copied to `%LOCALAPPDATA%\ClaudeSandbox` |
+| `scripts/Start-ClaudeTerminal.ps1` | Starter behind both desktop links (`-Desktop` for the app), copied to `%LOCALAPPDATA%\ClaudeSandbox` |
+| `scripts/Start-ClaudeDesktopApp.ps1` | Opens the Claude desktop app as the target user, copied to `%ProgramData%\ClaudeSandbox` |
 | `scripts/Show-ClaudeStatus.ps1` | Warnings at the start of the terminal |
 | `scripts/Invoke-ClaudeSandboxProbe.ps1` | Tests that run as the target user |
 | `scripts/ClaudeSandbox.psm1` | Shared logic |

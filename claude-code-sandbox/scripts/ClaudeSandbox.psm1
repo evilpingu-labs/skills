@@ -7,6 +7,10 @@ $script:AdministratorsSid = 'S-1-5-32-544'
 $script:UsersSid = 'S-1-5-32-545'
 $script:SystemSid = 'S-1-5-18'
 $script:FirewallGroup = 'ClaudeCodeSandbox'
+# Identity of the Claude desktop MSIX. The publisher ID is derived from Anthropic's signing certificate subject.
+$script:DesktopPackageName = 'Claude'
+$script:DesktopPublisherId = 'pzs8sxrjxfjjc'
+$script:DesktopFamilyName = 'Claude_pzs8sxrjxfjjc'
 $script:TaskNames = @('ClaudeSandbox-Check', 'ClaudeSandbox-Root', 'ClaudeSandbox-Scan')
 $script:TestTaskName = 'ClaudeSandbox-Test'
 # Leaves ReadAttributes, Traverse and Synchronize open: Node runs lstat on every path component.
@@ -17,7 +21,7 @@ $script:LogPath = $null
 $script:RepositoryUrl = 'https://github.com/EvilPingu/skills.git'
 $script:RepositoryRawCommitBase = 'https://raw.githubusercontent.com/EvilPingu/skills/{0}/claude-code-sandbox/scripts/'
 # The files that make up the version. A new script has to be added here, which changes the hash as well.
-$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
+$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeDesktopApp.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
 
 # ---------------------------------------------------------------------------------------------
 # Bootstrap functions (also used from Windows PowerShell 5.1)
@@ -1553,7 +1557,9 @@ function Get-SandboxClaudeBlockPaths {
         @{ Root = (Join-Path $choco 'lib'); Folder = '*claude*'; File = 'claude*.exe' },
         @{ Root = (Join-Path $ExecutorProfile '.vscode\extensions'); Folder = 'anthropic.claude-code-*'; File = 'claude*.exe' },
         @{ Root = (Join-Path $ExecutorProfile 'AppData\Roaming\npm\node_modules\@anthropic-ai'); Folder = 'claude-code*'; File = 'claude*.exe' },
-        @{ Root = (Join-Path $ExecutorProfile 'AppData\Local\Microsoft\WinGet\Packages'); Folder = 'Anthropic.ClaudeCode*'; File = 'claude*.exe' }
+        @{ Root = (Join-Path $ExecutorProfile 'AppData\Local\Microsoft\WinGet\Packages'); Folder = 'Anthropic.ClaudeCode*'; File = 'claude*.exe' },
+        # Older desktop app from the Squirrel installer, per user.
+        @{ Root = (Join-Path $ExecutorProfile 'AppData\Local\AnthropicClaude'); Folder = 'app-*'; File = 'claude*.exe' }
     )
     foreach ($search in $searches) {
         if (-not (Test-Path -LiteralPath $search.Root -ErrorAction SilentlyContinue)) { continue }
@@ -1561,6 +1567,10 @@ function Get-SandboxClaudeBlockPaths {
             foreach ($file in Get-ChildItem -LiteralPath $folder.FullName -File -Recurse -Depth 5 -Filter $search.File -ErrorAction SilentlyContinue) { $paths.Add($file.FullName) }
         }
     }
+    $paths.Add((Join-Path $ExecutorProfile 'AppData\Local\AnthropicClaude\claude.exe'))
+    # The desktop MSIX shares its program files with all accounts, the SSH helpers included. The rules only apply
+    # to the executing user, so the target user keeps network access for the same files.
+    foreach ($package in Get-SandboxDesktopPackages) { foreach ($program in $package.Executables) { $paths.Add($program) } }
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     foreach ($entry in (@($machinePath, $UserPathValue) -join ';') -split ';') {
         if (-not $entry) { continue }
@@ -1696,8 +1706,30 @@ function Stop-SandboxTasks {
 }
 
 function Get-SandboxUserProcesses {
-    param([Parameter(Mandatory)][string]$Sid)
+    <#
+    .SYNOPSIS
+    Processes of the target user. -ExcludeProfileKeeper leaves out the idle keeper of Start-ClaudeTerminal.ps1:
+    it holds no files and does nothing, and ending it would unload the profile halfway, so every later process
+    as the target user in the same run would fail with Windows error 5 or get a temporary profile.
+    Only a process whose program and command line match Start-ProfileKeeper exactly counts as the keeper, so no
+    other process passes as it by naming the mutex somewhere in its command line.
+    #>
+    param([Parameter(Mandatory)][string]$Sid, [switch]$ExcludeProfileKeeper)
+    # Must match Start-ProfileKeeper in Start-ClaudeTerminal.ps1 exactly. The line is built the way .NET joins
+    # the ArgumentList there: the program in quotes, an argument with spaces in quotes.
+    $keeperCommand = '$c=$false;$m=New-Object Threading.Mutex($true,''Local\ClaudeSandboxProfileKeeper'',[ref]$c);if($c){[Threading.Thread]::Sleep(-1)}'
+    $keeperPath = Get-SandboxWindowsPowerShell
+    $keeperPrefix = "`"$keeperPath`" "
+    $keeperArguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command `"$keeperCommand`""
+    $isKeeper = {
+        param($process)
+        $line = [string]$process.CommandLine
+        # Paths compare without case, the arguments exactly.
+        return ($process.ExecutablePath -eq $keeperPath -and $line.Length -eq ($keeperPrefix.Length + $keeperArguments.Length) -and
+            $line.StartsWith($keeperPrefix, [StringComparison]::OrdinalIgnoreCase) -and $line.Substring($keeperPrefix.Length) -ceq $keeperArguments)
+    }
     $found = foreach ($process in Get-CimInstance -ClassName Win32_Process) {
+        if ($ExcludeProfileKeeper -and (& $isKeeper $process)) { continue }
         try {
             $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction Stop
             if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $Sid) { $process }
@@ -1806,6 +1838,275 @@ function Register-SandboxTerminal {
     )
     if ($result.ExitCode -eq 0) { return 'Available' }
     return 'Failed'
+}
+
+# ---------------------------------------------------------------------------------------------
+# Claude desktop app
+# ---------------------------------------------------------------------------------------------
+
+function Get-SandboxDesktopDownloadUrl {
+    # Official MSIX of Anthropic. RuntimeInformation reports the OS, also from an emulated x64 process on ARM64.
+    $arch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [Runtime.InteropServices.Architecture]::Arm64) { 'arm64' } else { 'x64' }
+    return "https://claude.ai/api/desktop/win32/$arch/msix/latest/redirect"
+}
+
+function Get-SandboxDesktopManifestApp {
+    # First application of a package manifest and all its programs. The manifest sits in WindowsApps, where only TrustedInstaller writes.
+    param([Parameter(Mandatory)][string]$PackageRoot)
+    $path = Join-Path $PackageRoot 'AppxManifest.xml'
+    if (-not (Test-Path -LiteralPath $path -ErrorAction SilentlyContinue)) { return $null }
+    try {
+        $settings = [Xml.XmlReaderSettings]::new()
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+        $reader = [Xml.XmlReader]::Create($path, $settings)
+        try {
+            $document = [Xml.XmlDocument]::new()
+            $document.Load($reader)
+        } finally { $reader.Dispose() }
+        $first = $null
+        $executables = [Collections.Generic.List[string]]::new()
+        foreach ($node in $document.SelectNodes("//*[local-name()='Applications']/*[local-name()='Application']")) {
+            $id = $node.GetAttribute('Id')
+            $executable = $node.GetAttribute('Executable')
+            if (-not ($id -and $executable)) { continue }
+            $full = Join-Path $PackageRoot $executable
+            if (-not $first) {
+                $visual = $node.SelectSingleNode("*[local-name()='VisualElements']")
+                $logo = if ($visual) { $visual.GetAttribute('Square44x44Logo') }
+                $first = @{ Id = $id; Executable = $full; Logo = $(if ($logo) { Join-Path $PackageRoot $logo }) }
+            }
+            if ($executables -notcontains $full) { $executables.Add($full) }
+        }
+        if ($first) { return @{ Id = $first.Id; Executable = $first.Executable; Logo = $first.Logo; Executables = @($executables) } }
+    } catch { }
+    return $null
+}
+
+function Get-SandboxDesktopPackages {
+    <#
+    .SYNOPSIS
+    Staged packages of the Claude desktop app on this machine, for any account. Needs administrator rights
+    or SYSTEM. Get-AppxPackage -AllUsers returns objects in pwsh 7; the machine-wide AppModel repository in the
+    registry is the fallback if the Appx module cannot load.
+    #>
+    $roots = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    try {
+        foreach ($package in Get-AppxPackage -AllUsers -Name $script:DesktopPackageName -ErrorAction Stop) {
+            if ($package.PublisherId -eq $script:DesktopPublisherId -and $package.InstallLocation) { $roots[$package.PackageFullName] = $package.InstallLocation }
+        }
+    } catch {
+        $base = 'SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+        $key = $null
+        try { $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($base) } catch { }
+        if ($key) {
+            try {
+                foreach ($name in $key.GetSubKeyNames()) {
+                    if ($name -notlike "$($script:DesktopPackageName)_*__$($script:DesktopPublisherId)") { continue }
+                    $sub = $key.OpenSubKey($name)
+                    if (-not $sub) { continue }
+                    try { $root = [string]$sub.GetValue('PackageRootFolder') } finally { $sub.Dispose() }
+                    if ($root) { $roots[$name] = $root }
+                }
+            } finally { $key.Dispose() }
+        }
+    }
+    $found = foreach ($name in $roots.Keys) {
+        $app = Get-SandboxDesktopManifestApp -PackageRoot $roots[$name]
+        if ($app) { [pscustomobject]@{ FullName = $name; Root = $roots[$name]; AppId = $app.Id; Executable = $app.Executable; Logo = $app.Logo; Executables = $app.Executables } }
+    }
+    return @($found)
+}
+
+function Get-SandboxWindowsPowerShell {
+    return (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+}
+
+function Invoke-SandboxAppxCommand {
+    # Appx and DISM cmdlets run in Windows PowerShell, where they are native. Only the exit code is read.
+    param([Parameter(Mandatory)][string]$Command, [int]$TimeoutSeconds = 300)
+    return (Invoke-SandboxQuietProcess -FilePath (Get-SandboxWindowsPowerShell) -TimeoutSeconds $TimeoutSeconds -Activity 'Claude desktop app' -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $Command
+    ))
+}
+
+function Get-SandboxDesktopFilter {
+    return "{`$_.Name -eq '$($script:DesktopPackageName)' -and `$_.PublisherId -eq '$($script:DesktopPublisherId)'}"
+}
+
+function Get-SandboxDesktopProvisionedFilter {
+    return "{`$_.DisplayName -eq '$($script:DesktopPackageName)' -and `$_.PublisherId -eq '$($script:DesktopPublisherId)'}"
+}
+
+function Test-SandboxDesktopProvisioned {
+    $filter = Get-SandboxDesktopProvisionedFilter
+    return ((Invoke-SandboxAppxCommand -Command "if(@(Get-AppxProvisionedPackage -Online|Where-Object $filter).Count -gt 0){exit 0};exit 1") -eq 0)
+}
+
+function Test-SandboxDesktopForUser {
+    # Runs as the target user: is the app registered for this account?
+    param([Parameter(Mandatory)][pscredential]$Credential)
+    $filter = Get-SandboxDesktopFilter
+    $result = Invoke-SandboxUserProcess -Credential $Credential -FilePath (Get-SandboxWindowsPowerShell) -TimeoutSeconds 120 -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', "if(@(Get-AppxPackage -Name $($script:DesktopPackageName)|Where-Object $filter).Count -gt 0){exit 0};exit 1"
+    )
+    return ($result.ExitCode -eq 0)
+}
+
+function Register-SandboxDesktopForUser {
+    # Runs as the target user. Registers a package that is already staged or provisioned on the machine.
+    param([Parameter(Mandatory)][pscredential]$Credential)
+    $command = "try{Add-AppxPackage -RegisterByFamilyName -MainPackage $($script:DesktopFamilyName) -ErrorAction Stop}catch{exit 3};exit 0"
+    $result = Invoke-SandboxUserProcess -Credential $Credential -FilePath (Get-SandboxWindowsPowerShell) -TimeoutSeconds 600 -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $command
+    )
+    if ($result.ExitCode -ne 0) { return $false }
+    return (Test-SandboxDesktopForUser -Credential $Credential)
+}
+
+function Test-SandboxDesktopSignature {
+    <#
+    .SYNOPSIS
+    The download must carry a valid signature of Anthropic, PBC. Test-SandboxDesktopProvisioned, checked after
+    provisioning, pins it again: it filters on the publisher ID, a hash of the signing certificate subject.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne [Management.Automation.SignatureStatus]::Valid -or -not $signature.SignerCertificate) { return $false }
+    return ($signature.SignerCertificate.Subject -match '(^|,\s*)O="?Anthropic, PBC"?(\s*,|$)')
+}
+
+function Install-SandboxDesktopApp {
+    <#
+    .SYNOPSIS
+    Makes the Claude desktop app available for the target user. A standard user cannot install the MSIX itself,
+    because the package registers a Windows service for Cowork. So the administrator provisions it, and the
+    target user registers the staged package. Returns a hashtable: Status (AlreadyAvailable, Available,
+    NeedsSignIn, DownloadFailed, SignatureInvalid, ProvisionFailed) and Provisioned (provisioned in this call).
+    #>
+    param([Parameter(Mandatory)][pscredential]$Credential, [Parameter(Mandatory)][hashtable]$Layout)
+    $result = @{ Status = 'AlreadyAvailable'; Provisioned = $false }
+    if (Test-SandboxDesktopForUser -Credential $Credential) { return $result }
+    # Already staged, for example for your own account: no download needed.
+    if (@(Get-SandboxDesktopPackages).Count -gt 0 -and (Register-SandboxDesktopForUser -Credential $Credential)) {
+        $result.Status = 'Available'
+        return $result
+    }
+    if (-not (Test-SandboxDesktopProvisioned)) {
+        $folder = Join-Path $Layout.Root 'download'
+        New-SandboxProtectedFolder -Path $folder -UsersCanRead $false
+        $msix = Join-Path $folder 'Claude.msix'
+        try {
+            try {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri (Get-SandboxDesktopDownloadUrl) -OutFile $msix -MaximumRedirection 10 -TimeoutSec 900 -UseBasicParsing -ErrorAction Stop
+            } catch {
+                $result.Status = 'DownloadFailed'
+                return $result
+            }
+            if (-not (Test-SandboxDesktopSignature -Path $msix)) {
+                $result.Status = 'SignatureInvalid'
+                return $result
+            }
+            $literal = "'" + $msix.Replace("'", "''") + "'"
+            $exitCode = Invoke-SandboxAppxCommand -TimeoutSeconds 1800 -Command "try{`$null=Add-AppxProvisionedPackage -Online -PackagePath $literal -SkipLicense -Regions all -ErrorAction Stop}catch{exit 3};exit 0"
+            # Nothing was provisioned before this call, so whatever is provisioned now is ours to remove later,
+            # even if the check below fails.
+            $result.Provisioned = Test-SandboxDesktopProvisioned
+            if ($exitCode -ne 0 -or -not $result.Provisioned -or @(Get-SandboxDesktopPackages).Count -eq 0) {
+                $result.Status = 'ProvisionFailed'
+                return $result
+            }
+        } finally {
+            Remove-Item -LiteralPath $msix -Force -ErrorAction SilentlyContinue
+        }
+    }
+    # Provisioned packages are otherwise registered only at the next interactive sign-in of the account.
+    $result.Status = if (Register-SandboxDesktopForUser -Credential $Credential) { 'Available' } else { 'NeedsSignIn' }
+    return $result
+}
+
+function Remove-SandboxDesktopProvisioning {
+    # Keeps other accounts from getting the app at their next sign-in. Registered accounts keep it.
+    $filter = Get-SandboxDesktopProvisionedFilter
+    return ((Invoke-SandboxAppxCommand -TimeoutSeconds 600 -Command "try{Get-AppxProvisionedPackage -Online|Where-Object $filter|Remove-AppxProvisionedPackage -Online -ErrorAction Stop|Out-Null}catch{exit 3};exit 0") -eq 0)
+}
+
+function Remove-SandboxDesktopForUser {
+    # Elevated: removes the app for one account only.
+    param([Parameter(Mandatory)][string]$Sid)
+    $filter = Get-SandboxDesktopFilter
+    return ((Invoke-SandboxAppxCommand -TimeoutSeconds 600 -Command "try{Get-AppxPackage -User '$Sid' -Name $($script:DesktopPackageName)|Where-Object $filter|Remove-AppxPackage -User '$Sid' -ErrorAction Stop}catch{exit 3};exit 0") -eq 0)
+}
+
+function Save-SandboxExecutableIcon {
+    # Fallback for packages without targetsize PNGs: the icon of the exe, only 16 colors, but still the Claude icon.
+    param([Parameter(Mandatory)][string]$Executable, [Parameter(Mandatory)][string]$Destination)
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $icon = [Drawing.Icon]::ExtractAssociatedIcon($Executable)
+        if (-not $icon) { return $false }
+        $stream = [IO.File]::Create($Destination)
+        try { $icon.Save($stream) } finally { $stream.Dispose(); $icon.Dispose() }
+        return $true
+    } catch { return $false }
+}
+
+function Save-SandboxDesktopIcon {
+    <#
+    .SYNOPSIS
+    Writes a full-color icon for the desktop link, built from the app logo in the package. The package folder
+    changes with every update, so the link gets a copy. Icon.Save of an icon taken from the exe would write
+    16 colors in one size, which looks gray. Each size uses the package's own PNG of that size if there is one,
+    otherwise it is scaled from the largest. The ICO holds the PNGs as they are. Returns $false on failure.
+    #>
+    param([Parameter(Mandatory)][string]$Logo, [Parameter(Mandatory)][string]$Destination)
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $folder = Split-Path -Parent $Logo
+        $base = [IO.Path]::GetFileNameWithoutExtension($Logo)
+        $sources = @{}
+        foreach ($file in Get-ChildItem -LiteralPath $folder -File -Filter "$base.targetsize-*.png" -ErrorAction Stop) {
+            if ($file.Name -match '\.targetsize-(\d+)\.png$') { $sources[[int]$Matches[1]] = $file.FullName }
+        }
+        if ($sources.Count -eq 0) { return $false }
+        $largest = $sources[[int]($sources.Keys | Measure-Object -Maximum).Maximum]
+        $images = [Collections.Generic.List[object]]::new()
+        foreach ($size in 16, 24, 32, 48, 64, 128, 256) {
+            if ($sources.ContainsKey($size)) {
+                $images.Add(@{ Size = $size; Bytes = [IO.File]::ReadAllBytes($sources[$size]) })
+                continue
+            }
+            $source = [Drawing.Image]::FromFile($largest)
+            $bitmap = [Drawing.Bitmap]::new($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            try {
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $graphics.DrawImage($source, 0, 0, $size, $size)
+                } finally { $graphics.Dispose() }
+                $memory = [IO.MemoryStream]::new()
+                $bitmap.Save($memory, [Drawing.Imaging.ImageFormat]::Png)
+                $images.Add(@{ Size = $size; Bytes = $memory.ToArray() })
+            } finally { $bitmap.Dispose(); $source.Dispose() }
+        }
+        $stream = [IO.File]::Create($Destination)
+        $writer = [IO.BinaryWriter]::new($stream)
+        try {
+            $writer.Write([uint16]0); $writer.Write([uint16]1); $writer.Write([uint16]$images.Count)
+            $offset = 6 + 16 * $images.Count
+            foreach ($image in $images) {
+                $edge = if ($image.Size -ge 256) { 0 } else { $image.Size }
+                $writer.Write([byte]$edge); $writer.Write([byte]$edge); $writer.Write([byte]0); $writer.Write([byte]0)
+                $writer.Write([uint16]1); $writer.Write([uint16]32)
+                $writer.Write([uint32]$image.Bytes.Length); $writer.Write([uint32]$offset)
+                $offset += $image.Bytes.Length
+            }
+            foreach ($image in $images) { $writer.Write([byte[]]$image.Bytes) }
+        } finally { $writer.Dispose() }
+        return $true
+    } catch { return $false }
 }
 
 function Get-SandboxTaskNames {
