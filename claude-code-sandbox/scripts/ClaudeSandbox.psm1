@@ -1706,8 +1706,15 @@ function Stop-SandboxTasks {
 }
 
 function Get-SandboxUserProcesses {
-    param([Parameter(Mandatory)][string]$Sid)
+    <#
+    .SYNOPSIS
+    Processes of the target user. -ExcludeProfileKeeper leaves out the idle keeper of Start-ClaudeTerminal.ps1:
+    it holds no files and does nothing, and ending it would unload the profile halfway, so every later process
+    as the target user in the same run would fail with Windows error 5 or get a temporary profile.
+    #>
+    param([Parameter(Mandatory)][string]$Sid, [switch]$ExcludeProfileKeeper)
     $found = foreach ($process in Get-CimInstance -ClassName Win32_Process) {
+        if ($ExcludeProfileKeeper -and $process.Name -eq 'powershell.exe' -and $process.CommandLine -like '*Local\ClaudeSandboxProfileKeeper*') { continue }
         try {
             $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction Stop
             if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $Sid) { $process }
@@ -1945,8 +1952,8 @@ function Register-SandboxDesktopForUser {
 function Test-SandboxDesktopSignature {
     <#
     .SYNOPSIS
-    The download must carry a valid signature of Anthropic, PBC. The package family checked after provisioning
-    pins it again: its publisher ID is a hash of the signing certificate subject.
+    The download must carry a valid signature of Anthropic, PBC. Test-SandboxDesktopProvisioned, checked after
+    provisioning, pins it again: it filters on the publisher ID, a hash of the signing certificate subject.
     #>
     param([Parameter(Mandatory)][string]$Path)
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
@@ -1988,11 +1995,13 @@ function Install-SandboxDesktopApp {
             }
             $literal = "'" + $msix.Replace("'", "''") + "'"
             $exitCode = Invoke-SandboxAppxCommand -TimeoutSeconds 1800 -Command "try{`$null=Add-AppxProvisionedPackage -Online -PackagePath $literal -SkipLicense -Regions all -ErrorAction Stop}catch{exit 3};exit 0"
-            if ($exitCode -ne 0 -or @(Get-SandboxDesktopPackages).Count -eq 0) {
+            # Nothing was provisioned before this call, so whatever is provisioned now is ours to remove later,
+            # even if the check below fails.
+            $result.Provisioned = Test-SandboxDesktopProvisioned
+            if ($exitCode -ne 0 -or -not $result.Provisioned -or @(Get-SandboxDesktopPackages).Count -eq 0) {
                 $result.Status = 'ProvisionFailed'
                 return $result
             }
-            $result.Provisioned = $true
         } finally {
             Remove-Item -LiteralPath $msix -Force -ErrorAction SilentlyContinue
         }
@@ -2013,6 +2022,19 @@ function Remove-SandboxDesktopForUser {
     param([Parameter(Mandatory)][string]$Sid)
     $filter = Get-SandboxDesktopFilter
     return ((Invoke-SandboxAppxCommand -TimeoutSeconds 600 -Command "try{Get-AppxPackage -User '$Sid' -Name $($script:DesktopPackageName)|Where-Object $filter|Remove-AppxPackage -User '$Sid' -ErrorAction Stop}catch{exit 3};exit 0") -eq 0)
+}
+
+function Save-SandboxExecutableIcon {
+    # Fallback for packages without targetsize PNGs: the icon of the exe, only 16 colors, but still the Claude icon.
+    param([Parameter(Mandatory)][string]$Executable, [Parameter(Mandatory)][string]$Destination)
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $icon = [Drawing.Icon]::ExtractAssociatedIcon($Executable)
+        if (-not $icon) { return $false }
+        $stream = [IO.File]::Create($Destination)
+        try { $icon.Save($stream) } finally { $stream.Dispose(); $icon.Dispose() }
+        return $true
+    } catch { return $false }
 }
 
 function Save-SandboxDesktopIcon {

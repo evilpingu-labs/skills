@@ -164,7 +164,7 @@ if ($isWhatIf) {
     }
     foreach ($step in $steps) { Write-Host " - $step" }
     if ($existingUser) {
-        $running = @(Get-SandboxUserProcesses -Sid $existingUser.SID.Value)
+        $running = @(Get-SandboxUserProcesses -Sid $existingUser.SID.Value -ExcludeProfileKeeper)
         foreach ($process in $running) { Write-Host "Process of the target user that would have to end: $($process.Name) ($($process.ProcessId))" }
     }
     Stop-Installation -Code 0
@@ -385,7 +385,8 @@ $main = {
 
     # ---- Processes of the target user: ended right before the first change to the account -----------
     if ($existingUser) {
-        $running = @(Get-SandboxUserProcesses -Sid $existingUser.SID.Value)
+        # The profile keeper stays: ending it would unload the profile halfway, see Get-SandboxUserProcesses.
+        $running = @(Get-SandboxUserProcesses -Sid $existingUser.SID.Value -ExcludeProfileKeeper)
         if ($running.Count -gt 0) {
             Write-Host "The target user has $($running.Count) running processes. They would keep old groups and open handles:"
             foreach ($process in $running) { Write-Host " - $($process.Name) ($($process.ProcessId))" }
@@ -742,6 +743,16 @@ $main = {
         $desktopStatus = 'Skipped'
         if (-not $installDesktop) {
             Write-SandboxResult -Status Skipped -Message 'Claude desktop app not chosen. Add it later with -DesktopApp.'
+            # A provisioning left by an earlier run would still hand the app to every account at its next sign-in.
+            if ($config['DesktopProvisioned']) {
+                if (Remove-SandboxDesktopProvisioning) {
+                    $config['DesktopProvisioned'] = $false
+                    Write-SandboxJson -Path $layout.ConfigPath -Value $config
+                    Write-SandboxResult -Status Changed -Message 'Provisioning of the Claude desktop app removed, the app was not chosen.'
+                } else {
+                    Add-ReportWarning 'The provisioning of the Claude desktop app could not be removed. Other accounts get the app at their next sign-in.'
+                }
+            }
         } else {
             Write-SandboxMessage -Level Step -Message 'Installing the Claude desktop app for the target user'
             $desktop = Install-SandboxDesktopApp -Credential $credential -Layout $realLayout
@@ -848,6 +859,7 @@ $main = {
             $package = @(Get-SandboxDesktopPackages | Sort-Object -Property { [version]($_.FullName -split '_')[1] } -Descending) | Select-Object -First 1
             $iconLocation = "$pwshExe,0"
             if ($package -and $package.Logo -and (Save-SandboxDesktopIcon -Logo $package.Logo -Destination $iconPath)) { $iconLocation = "$iconPath,0" }
+            elseif ($package -and (Save-SandboxExecutableIcon -Executable $package.Executable -Destination $iconPath)) { $iconLocation = "$iconPath,0" }
             $desktopLink = $shell.CreateShortcut($desktopLinkPath)
             $desktopLink.TargetPath = $pwshExe
             $desktopLink.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $localFolder 'Start-ClaudeTerminal.ps1')`" -Desktop"
@@ -906,7 +918,7 @@ $main = {
 
     # ---- Step 18: self-test ---------------------------------------------------------------------------
     Write-SandboxMessage -Level Step -Message 'Self-test as the target user'
-    $leftover = @(Get-SandboxUserProcesses -Sid $targetSid)
+    $leftover = @(Get-SandboxUserProcesses -Sid $targetSid -ExcludeProfileKeeper)
     if ($leftover.Count -gt 0) { Add-ReportWarning "$($leftover.Count) processes of the target user are still running and may keep old rights." }
 
     $state = Read-SandboxJson -Path $layout.StatePath

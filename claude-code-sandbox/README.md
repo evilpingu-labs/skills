@@ -97,7 +97,7 @@ The link starts the app through its execution alias `claude-desktop.exe`, the sa
 
 The firewall blocks the desktop app and its helper programs for **your own** account, also a copy you installed yourself. The program files are shared by all accounts, the rules only apply to yours. After an update, the new version stays unblocked for your account until the next check, up to 15 minutes. Cowork needs the Windows feature Virtual Machine Platform, which the script does not enable.
 
-**Profile keeper.** Both links first start a hidden, idle Windows PowerShell as the target user, once per Windows session. Secondary Logon unloads the target user's profile when the last process it started ends. With packaged apps, a system service keeps parts of that registry open, the unload fails halfway, and every later start fails with Windows error 5 or gets a temporary profile until you sign out. The idle process keeps the profile loaded and ends when you sign out. The installation lists it among the processes of the target user that have to end.
+**Profile keeper.** Both links first start a hidden, idle Windows PowerShell as the target user, once per Windows session. Secondary Logon unloads the target user's profile when the last process it started ends. With packaged apps, a system service keeps parts of that registry open, the unload fails halfway, and every later start fails with Windows error 5 or gets a temporary profile until you sign out. The idle process keeps the profile loaded and ends when you sign out. The installation leaves it running: it holds no files, and ending it would unload the profile halfway, so the later steps of the run as the target user would fail.
 
 Show the stored password in your own terminal, not in Claude:
 
@@ -340,7 +340,7 @@ Not reverted: ownership moved to Administrators (the script saves the list as `C
 - **The password.** Any process under your account can decrypt it. That is the price of starting without a prompt.
 - **Network.** The target user keeps full network access, including LAN, localhost services and UNC paths. Shares it can reach are not covered by any of this.
 - **Firewall gaps.** Not blocked for your account: programs Claude starts, such as `git` or `curl`, and the Cowork service `CoworkVMService`, which runs as SYSTEM for all accounts. New Claude versions, of the CLI and of the desktop app, stay unblocked until the next check, up to 15 minutes.
-- **Desktop app.** Its package installs a service that runs as SYSTEM. The app runs on your desktop like the terminal, with the same limits of a shared desktop.
+- **Desktop app.** Its package installs the Cowork service `CoworkVMService`, which runs as SYSTEM. It is not tested whether folders shared into the Cowork VM are opened with the rights of the target user, so the deny rules of this sandbox may not apply there. The app runs on your desktop like the terminal, with the same limits of a shared desktop.
 - **Unlocked volumes** stay open for up to 15 minutes plus the duration of Phase 1. A volume can also wait for the ones before it.
 - **Deep changes.** An allow set later deep inside a protected tree is only found by a new installation run.
 - **Script origin.** Installing from the repository takes over earlier manipulation of the scripts. The copy to `install\` only protects from then on.
