@@ -945,7 +945,8 @@ $main = {
     foreach ($path in $writeFinal) { if (Test-Path -LiteralPath $path) { & $addTest "Release is writable: $path" 'WriteFile' $path 'Allowed' } }
     foreach ($parent in $model.Parents) {
         if (-not (Test-Path -LiteralPath $parent)) { continue }
-        & $addTest "Parent is not listable: $parent" 'ListDirectory' $parent 'Denied'
+        & $addTest "Parent is readable like esbuild reads it: $parent" 'OpenDirectory' $parent 'Allowed'
+        & $addTest "Creating a folder in the parent is denied: $parent" 'CreateDirectory' $parent 'Denied'
         foreach ($sibling in @(Get-ChildItem -LiteralPath $parent -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not $model.Exempt.Contains($_.FullName) -and -not $model.Parents.Contains($_.FullName) } | Select-Object -First 3)) {
             & $addTest "Sibling is locked: $($sibling.FullName)" 'ListDirectory' $sibling.FullName 'Denied'
         }
@@ -960,7 +961,7 @@ $main = {
                 & $addTest "Locked: $($target.Path)" 'ListDirectory' $target.Path 'Denied'
             }
         } else {
-            & $addTest "Root is not listable: $($volume.MountPath)" 'ListDirectory' $volume.MountPath 'Denied'
+            & $addTest "Root is readable like esbuild reads it: $($volume.MountPath)" 'OpenDirectory' $volume.MountPath 'Allowed'
             & $addTest "Creating a folder in the root is denied: $($volume.MountPath)" 'CreateDirectory' $volume.MountPath 'Denied'
             foreach ($foreign in @(Get-ChildItem -LiteralPath $volume.MountPath -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.Name -notin 'System Volume Information', '$RECYCLE.BIN' -and -not $model.Exempt.Contains($_.FullName) -and -not $model.Parents.Contains($_.FullName) } | Select-Object -First 3)) {
                 & $addTest "Foreign folder is locked: $($foreign.FullName)" 'WriteFile' $foreign.FullName 'Denied'

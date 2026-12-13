@@ -59,10 +59,12 @@ function Invoke-CheckMode {
         }
         if ($volume.IsSystem) {
             $missing = @(Get-SandboxSystemDriveTargets -Model $model | Where-Object { -not (Test-SandboxHasDeny -Path $_.Path -Sid $config.TargetSid) })
-            if ($missing.Count -gt 0 -or -not (Test-SandboxSystemRootRule -Path $volume.MountPath -Sid $config.TargetSid)) { $rootNeeded = $true }
+            if ($missing.Count -gt 0 -or -not (Test-SandboxSystemRootRule -Path $volume.MountPath -Sid $config.TargetSid) -or
+                -not (Test-SandboxVolumeParents -Model $model -Volume $volume -Volumes $volumes -Sid $config.TargetSid)) { $rootNeeded = $true }
             continue
         }
-        if (-not (Test-SandboxContainerRules -Path $volume.MountPath -Sid $config.TargetSid)) {
+        if (-not (Test-SandboxContainerRules -Path $volume.MountPath -Sid $config.TargetSid) -or
+            -not (Test-SandboxVolumeParents -Model $model -Volume $volume -Volumes $volumes -Sid $config.TargetSid)) {
             $rootNeeded = $true
             Set-SandboxVolumeStatus -Layout $layout -Volume $volume -Status 'Incomplete' -ScanPending $true
             continue
@@ -105,7 +107,8 @@ function Invoke-RootMode {
                 if ($volume.IsSystem) {
                     # New top level folders: a toolchain becomes a release, anything else gets locked and reported.
                     $newTargets = @(Get-SandboxSystemDriveTargets -Model $model | Where-Object { -not (Test-SandboxHasDeny -Path $_.Path -Sid $config.TargetSid) })
-                    if ($newTargets.Count -eq 0 -and (Test-SandboxSystemRootRule -Path $volume.MountPath -Sid $config.TargetSid)) { continue }
+                    if ($newTargets.Count -eq 0 -and (Test-SandboxSystemRootRule -Path $volume.MountPath -Sid $config.TargetSid) -and
+                        (Test-SandboxVolumeParents -Model $model -Volume $volume -Volumes $volumes -Sid $config.TargetSid)) { continue }
                     $toolchains = @(Get-SandboxToolchains)
                     $added = @($toolchains | Where-Object {
                         $tool = $_
@@ -124,7 +127,8 @@ function Invoke-RootMode {
                     }
                     Set-SandboxVolumeStatus -Layout $layout -Volume $volume -Status $(if ($protection.Ok) { 'Unverified' } else { 'Incomplete' }) -ScanPending $true
                 } else {
-                    if (Test-SandboxContainerRules -Path $volume.MountPath -Sid $config.TargetSid) { continue }
+                    if ((Test-SandboxContainerRules -Path $volume.MountPath -Sid $config.TargetSid) -and
+                        (Test-SandboxVolumeParents -Model $model -Volume $volume -Volumes $volumes -Sid $config.TargetSid)) { continue }
                     $protection = Set-SandboxVolumeProtection -Config $config -Model $model -Volume $volume -Volumes $volumes -Layout $layout
                     Set-SandboxVolumeStatus -Layout $layout -Volume $volume -Status $(if ($protection.Ok) { 'Unverified' } else { 'Incomplete' }) -ScanPending $true
                 }

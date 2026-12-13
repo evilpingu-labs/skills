@@ -206,7 +206,7 @@ The same checks as in the installation apply: no volume roots, no Windows folder
 | `Read` on a parent of the Git folder or another release | Allowed. The whole tree becomes readable, the folders inside keep their rights |
 | `Write` on a parent of a read or write release | Allowed after a confirmation. The folders inside become part of it and lose their own entry |
 | `Write` on a parent of the Git or `claude` folder | Refused. The target user could swap those folders. Use `Read`, or release the folders next to them |
-| `-Remove` on a parent | The parent is locked again, a release inside stays reachable and the parent can be traversed but not listed |
+| `-Remove` on a parent | The parent is locked again, a release inside stays reachable and the parent can be traversed and listed, but not changed |
 | `-Remove` on a folder inside a release that stays | Refused, it would stay reachable through the outer release. Single subfolders of a release cannot be locked |
 
 To lock a subfolder of a release: remove the outer release, then release the folders you want next to the locked one.
@@ -282,7 +282,7 @@ Start-Process "$env:ProgramFiles\PowerShell\7\pwsh.exe" -Verb RunAs -ArgumentLis
 | Profile root on the system drive | The folder itself is unchanged | Own profile free, other profiles locked |
 | Releases | Claude, Git, toolchains and `-AllowPath` elsewhere, Windows folders on other volumes | Allow plus parent rules, which end at the first ancestor that is untouched, the own profile or itself a release |
 
-**Parent paths** can be traversed but not listed. Node runs `lstat` on every path component, so this is required for Claude to work.
+**Parent paths and volume roots** can be traversed, listed and read (including their ACL), but nothing can be created, renamed or deleted in them. Node runs `lstat` on every path component, and esbuild (Angular, Vite) opens every ancestor directory with `GENERIC_READ`, which includes reading the ACL and extended attributes, and aborts with `Cannot read directory "../../..": Access is denied` if one is not listable. So the target user sees the names of the items directly inside these folders, but not their content. Installations from before this rule are brought up to date by the Check and Root tasks.
 
 **Writable trees.** Inside the Git and `claude` folders, administrator and SYSTEM only ever change the top folder and only read below it. The target user could otherwise place a junction to the sandbox's own scripts and have them opened up for it. The scripts never use `icacls /T`. Subfolders without inheritance there are only reported.
 
