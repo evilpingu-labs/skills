@@ -843,7 +843,7 @@ $main = {
                 Write-SandboxResult -Status Unchanged -Message "Your account can already change files in $targetTemp."
             } else {
                 $icaclsExe = Join-Path $env:SystemRoot 'System32\icacls.exe'
-                $tempExit = (Invoke-SandboxUserProcess -Credential $credential -FilePath $icaclsExe -ArgumentList @($targetTemp, '/grant', "*${executorSid}:(OI)(CI)(M)", '/C', '/Q') -WorkingDirectory $targetProfile).ExitCode
+                $tempExit = (Invoke-SandboxUserProcess -Credential $credential -FilePath $icaclsExe -ArgumentList @($targetTemp, '/grant', "*${executorSid}:(OI)(CI)(M)", '/Q') -WorkingDirectory $targetProfile).ExitCode
                 if ($tempExit -eq 0) { Write-SandboxResult -Status Changed -Message "Your account can now change files in $targetTemp, so files moved from there stay accessible for you." }
                 else { Add-ReportWarning "Your account could not be granted access to $targetTemp (icacls exit code $tempExit). Files moved from there into the Git folder may stay unreadable for you." }
             }

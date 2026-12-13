@@ -1156,9 +1156,19 @@ function Set-SandboxContainerRules {
 
     $state = Get-SandboxRuleState -Path $Path -Sid $Sid
     $ok = $true
-    if ($state.ExplicitDeny.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:d', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
-    if ($state.ExplicitAllow.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:g', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
-    $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:(OI)(CI)(IO)(F)") -Activity $Activity) -eq 0 -and $ok
+    if (Test-SandboxInheritOnlyDeny -DenyRules $state.ExplicitDeny) {
+        # Keep the deny for the children: /remove:d would drop it and leave the tree open while icacls propagates.
+        $item = Get-Item -LiteralPath $Path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $acl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]$item, [Security.AccessControl.AccessControlSections]::Access)
+        $inheritOnly = [Security.AccessControl.PropagationFlags]::InheritOnly
+        foreach ($rule in @($state.Rules | Where-Object { -not ($_.PropagationFlags -band $inheritOnly) })) { $acl.RemoveAccessRuleSpecific($rule) }
+        try { [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]$item, $acl) } catch { $ok = $false }
+    } else {
+        if ($state.ExplicitDeny.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:d', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
+        if ($state.ExplicitAllow.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:g', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
+        $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:(OI)(CI)(IO)(F)") -Activity $Activity) -eq 0 -and $ok
+    }
     $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/grant', "*${Sid}:$script:ContainerAllow") -Activity $Activity) -eq 0 -and $ok
     $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:$script:SparedDeny") -Activity $Activity) -eq 0 -and $ok
     return $ok

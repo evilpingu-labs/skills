@@ -12,8 +12,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-if (([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Run this as the target user in the Claude terminal, not from an elevated shell.'
+$config = Get-Content -LiteralPath (Join-Path $env:ProgramData 'ClaudeSandbox\config.json') -Raw | ConvertFrom-Json
+if ($identity.User.Value -ne $config.TargetSid) {
+    throw 'Run this as the target user in the Claude terminal, not as your own account or from an elevated shell.'
 }
 $me = $identity.User
 $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
