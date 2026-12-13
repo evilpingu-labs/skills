@@ -40,6 +40,23 @@ $results = foreach ($test in @(Get-Content -LiteralPath $TestsPath -Raw -Encodin
         'ListDirectory' {
             Get-ProbeResult { foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($test.Path)) { break } }
         }
+        'OpenDirectory' {
+            # Opens the folder like esbuild (Go os.Open): GENERIC_READ, which also needs READ_CONTROL and FILE_READ_EA.
+            Get-ProbeResult {
+                if (-not ('Probe.Native' -as [type])) {
+                    Add-Type -Namespace Probe -Name Native -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);'
+                }
+                $handle = [Probe.Native]::CreateFileW($test.Path, [uint32]'0x80000000', 7, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+                $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                if ($handle.IsInvalid) {
+                    if ($errorCode -eq 5) { throw [UnauthorizedAccessException]::new() }
+                    if ($errorCode -in 2, 3) { throw [IO.DirectoryNotFoundException]::new() }
+                    throw [ComponentModel.Win32Exception]::new($errorCode)
+                }
+                $handle.Dispose()
+                foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($test.Path)) { break }
+            }
+        }
         'Run' {
             try {
                 $arguments = @($test.Arguments)

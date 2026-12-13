@@ -13,15 +13,19 @@ $script:DesktopPublisherId = 'pzs8sxrjxfjjc'
 $script:DesktopFamilyName = 'Claude_pzs8sxrjxfjjc'
 $script:TaskNames = @('ClaudeSandbox-Check', 'ClaudeSandbox-Root', 'ClaudeSandbox-Scan')
 $script:TestTaskName = 'ClaudeSandbox-Test'
-# Leaves ReadAttributes, Traverse and Synchronize open: Node runs lstat on every path component.
-$script:SparedDeny = '(DE,RC,WDAC,WO,RD,WD,AD,REA,WEA,DC,WA)'
+# Volume roots and parent paths: read (GENERIC_READ) and traverse stay open, changing is denied. Node runs lstat
+# on every path component, and esbuild (Angular, Vite) opens every ancestor directory with GENERIC_READ (which
+# includes READ_CONTROL and FILE_READ_EA) to list it and aborts if one is denied.
+$script:ContainerAllow = '(RD,REA,RA,RC,X,S)'
+$script:ContainerAllowBits = 0x200A9
+$script:SparedDeny = '(DE,WDAC,WO,WD,AD,WEA,DC,WA)'
 $script:WindowsOwnNames = @('PerfLogs', 'Recovery', 'Boot', '$Recycle.Bin', 'System Volume Information', '$WinREAgent', '$SysReset', '$Windows.~BT', '$Windows.~WS', 'Config.Msi', 'Windows.old', 'OneDriveTemp')
 $script:WindowsOwnFiles = @('pagefile.sys', 'swapfile.sys', 'hiberfil.sys', 'bootmgr', 'BOOTNXT', 'BOOTSECT.BAK', 'DumpStack.log', 'DumpStack.log.tmp')
 $script:LogPath = $null
 $script:RepositoryUrl = 'https://github.com/EvilPingu/skills.git'
 $script:RepositoryRawCommitBase = 'https://raw.githubusercontent.com/EvilPingu/skills/{0}/claude-code-sandbox/scripts/'
 # The files that make up the version. A new script has to be added here, which changes the hash as well.
-$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeDesktopApp.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
+$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Repair-ClaudeSandboxFileAccess.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeDesktopApp.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
 
 # ---------------------------------------------------------------------------------------------
 # Bootstrap functions (also used from Windows PowerShell 5.1)
@@ -1142,31 +1146,49 @@ function Test-SandboxInheritOnlyDeny {
 function Set-SandboxContainerRules {
     <#
     .SYNOPSIS
-    Applies the rules for a volume root or a parent path: inheritable deny first, list-denying ACE last,
-    otherwise the account loses the right to enumerate children while the deny propagates.
+    Applies the rules for a volume root or a parent path: inheritable deny for the children, an allow to list
+    and traverse the folder itself and a deny on changing it. Listing must stay open, because bundlers like
+    esbuild read every ancestor directory and abort on the first one that is denied.
     Returns $true if all icacls calls succeeded.
     #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Sid, [string]$Activity)
-    $state = Get-SandboxRuleState -Path $Path -Sid $Sid
-    $hasInheritDeny = Test-SandboxInheritOnlyDeny -DenyRules $state.ExplicitDeny
-    $hasSelfAllow = @($state.ExplicitAllow | Where-Object { ([int]$_.FileSystemRights -band 0x80) -and $_.InheritanceFlags -eq 'None' }).Count -gt 0
-    $hasSelfDeny = @($state.ExplicitDeny | Where-Object { ([int]$_.FileSystemRights -band 0x1) -and ([int]$_.FileSystemRights -band 0x80) -eq 0 -and $_.InheritanceFlags -eq 'None' }).Count -gt 0
-    $fullSelfDeny = @($state.ExplicitDeny | Where-Object { ([int]$_.FileSystemRights -band 0x80) -and -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) }).Count -gt 0
-    if ($hasInheritDeny -and $hasSelfAllow -and $hasSelfDeny -and -not $fullSelfDeny) { return $true }
+    if (Test-SandboxContainerRules -Path $Path -Sid $Sid) { return $true }
 
+    $state = Get-SandboxRuleState -Path $Path -Sid $Sid
     $ok = $true
-    if ($state.ExplicitDeny.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:d', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
-    if ($state.ExplicitAllow.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:g', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
-    $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:(OI)(CI)(IO)(F)") -Activity $Activity) -eq 0 -and $ok
-    $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/grant', "*${Sid}:(RA,X,S)") -Activity $Activity) -eq 0 -and $ok
+    if (Test-SandboxInheritOnlyDeny -DenyRules $state.ExplicitDeny) {
+        # Keep the deny for the children: /remove:d would drop it and leave the tree open while icacls propagates.
+        $item = Get-Item -LiteralPath $Path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $acl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]$item, [Security.AccessControl.AccessControlSections]::Access)
+        $inheritOnly = [Security.AccessControl.PropagationFlags]::InheritOnly
+        foreach ($rule in @($state.Rules | Where-Object { -not ($_.PropagationFlags -band $inheritOnly) })) { $acl.RemoveAccessRuleSpecific($rule) }
+        try { [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]$item, $acl) } catch { $ok = $false }
+    } else {
+        if ($state.ExplicitDeny.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:d', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
+        if ($state.ExplicitAllow.Count -gt 0) { $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/remove:g', "*$Sid") -Activity $Activity) -eq 0 -and $ok }
+        $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:(OI)(CI)(IO)(F)") -Activity $Activity) -eq 0 -and $ok
+    }
+    $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/grant', "*${Sid}:$script:ContainerAllow") -Activity $Activity) -eq 0 -and $ok
     $ok = (Invoke-SandboxIcacls -Path $Path -Operation @('/deny', "*${Sid}:$script:SparedDeny") -Activity $Activity) -eq 0 -and $ok
     return $ok
 }
 
 function Test-SandboxContainerRules {
+    <#
+    .SYNOPSIS
+    $true if the folder carries exactly the rules of Set-SandboxContainerRules. Installations from before the
+    folder became listable fail here, so the Root task brings them up to date.
+    #>
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Sid)
     $state = Get-SandboxRuleState -Path $Path -Sid $Sid
-    return (Test-SandboxInheritOnlyDeny -DenyRules $state.ExplicitDeny)
+    $inheritOnly = [Security.AccessControl.PropagationFlags]::InheritOnly
+    $hasInheritDeny = Test-SandboxInheritOnlyDeny -DenyRules $state.ExplicitDeny
+    $bits = $script:ContainerAllowBits
+    $hasSelfAllow = @($state.ExplicitAllow | Where-Object { (([int]$_.FileSystemRights -band $bits) -eq $bits) -and $_.InheritanceFlags -eq 'None' }).Count -gt 0
+    $hasSelfDeny = @($state.ExplicitDeny | Where-Object { (([int]$_.FileSystemRights -band 0x6) -eq 0x6) -and $_.InheritanceFlags -eq 'None' }).Count -gt 0
+    $blockingSelfDeny = @($state.ExplicitDeny | Where-Object { ([int]$_.FileSystemRights -band $bits) -and -not ($_.PropagationFlags -band $inheritOnly) }).Count -gt 0
+    return ($hasInheritDeny -and $hasSelfAllow -and $hasSelfDeny -and -not $blockingSelfDeny)
 }
 
 function Set-SandboxSystemRootRule {
@@ -1215,6 +1237,17 @@ function Set-SandboxGrantsForVolume {
         if (-not (Set-SandboxContainerRules -Path $parent -Sid $Sid -Activity "Setting parent rules on $parent")) { $ok = $false }
     }
     return $ok
+}
+
+function Test-SandboxVolumeParents {
+    # $true if every existing parent path on the volume carries the container rules.
+    param([Parameter(Mandatory)][hashtable]$Model, [Parameter(Mandatory)][hashtable]$Volume, [Parameter(Mandatory)][object[]]$Volumes, [Parameter(Mandatory)][string]$Sid)
+    foreach ($parent in $Model.Parents) {
+        $owner = Get-SandboxVolumeOfPath -Path $parent -Volumes $Volumes
+        if (-not $owner -or $owner.Key -ne $Volume.Key -or -not (Test-Path -LiteralPath $parent)) { continue }
+        if (-not (Test-SandboxContainerRules -Path $parent -Sid $Sid)) { return $false }
+    }
+    return $true
 }
 
 function Get-SandboxSystemDriveTargets {
