@@ -822,6 +822,33 @@ $main = {
             }
         }
 
+        # ---- Step 15a: temp folder of the target user ---------------------------------------------------
+        # Tools that write to %TEMP% and then move the file into the Git folder keep the ACL of the temp
+        # folder when both are on the same volume, and that ACL lacks your account. The grant runs as the
+        # target user, never as admin: the target controls what lies below its temp folder (hard links),
+        # so admin rights must never propagate into it.
+        Write-SandboxMessage -Level Step -Message 'Opening the temp folder of the target user for your account'
+        $targetTemp = Join-Path $targetProfile 'AppData\Local\Temp'
+        $tempItem = Get-Item -LiteralPath $targetTemp -Force -ErrorAction SilentlyContinue
+        if (-not $tempItem -or ($tempItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Add-ReportWarning "$targetTemp is missing or a reparse point. Files the target user moves from there into the Git folder may stay unreadable for your account."
+        } else {
+            $tempState = Get-SandboxRuleState -Path $targetTemp -Sid $executorSid
+            $tempGranted = @($tempState.ExplicitAllow | Where-Object {
+                ((([int]$_.FileSystemRights) -band 0x1301BF) -eq 0x1301BF) -and
+                ($_.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) -and
+                ($_.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit)
+            }).Count -gt 0
+            if ($tempGranted) {
+                Write-SandboxResult -Status Unchanged -Message "Your account can already change files in $targetTemp."
+            } else {
+                $icaclsExe = Join-Path $env:SystemRoot 'System32\icacls.exe'
+                $tempExit = (Invoke-SandboxUserProcess -Credential $credential -FilePath $icaclsExe -ArgumentList @($targetTemp, '/grant', "*${executorSid}:(OI)(CI)(M)", '/C', '/Q') -WorkingDirectory $targetProfile).ExitCode
+                if ($tempExit -eq 0) { Write-SandboxResult -Status Changed -Message "Your account can now change files in $targetTemp, so files moved from there stay accessible for you." }
+                else { Add-ReportWarning "Your account could not be granted access to $targetTemp (icacls exit code $tempExit). Files moved from there into the Git folder may stay unreadable for you." }
+            }
+        }
+
         # ---- Step 16: desktop link ----------------------------------------------------------------------
         Write-SandboxMessage -Level Step -Message 'Creating the desktop links'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Show-ClaudeStatus.ps1') -Destination $realLayout.Root -Force
@@ -832,6 +859,7 @@ $main = {
         if ($starterSame) { Write-SandboxResult -Status Unchanged -Message 'The terminal starter is up to date.' }
         else { Write-SandboxResult -Status Changed -Message "Terminal starter updated: $starterTarget" }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-ClaudeDesktopApp.ps1') -Destination $realLayout.Root -Force
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Repair-ClaudeSandboxFileAccess.ps1') -Destination $realLayout.Root -Force
         Write-SandboxJson -Path (Join-Path $localFolder 'terminal.json') -Value @{
             ClaudePath = $claudePath; PwshPath = $machinePwsh; StatusScript = (Join-Path $realLayout.Root 'Show-ClaudeStatus.ps1')
             DesktopScript = (Join-Path $realLayout.Root 'Start-ClaudeDesktopApp.ps1')

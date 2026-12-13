@@ -25,7 +25,7 @@ $script:LogPath = $null
 $script:RepositoryUrl = 'https://github.com/EvilPingu/skills.git'
 $script:RepositoryRawCommitBase = 'https://raw.githubusercontent.com/EvilPingu/skills/{0}/claude-code-sandbox/scripts/'
 # The files that make up the version. A new script has to be added here, which changes the hash as well.
-$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeDesktopApp.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
+$script:SandboxFiles = @('ClaudeSandbox.psm1', 'Grant-ClaudeSandboxPath.ps1', 'Install-ClaudeSandbox.ps1', 'Invoke-ClaudeSandboxProbe.ps1', 'Repair-ClaudeSandboxFileAccess.ps1', 'Show-ClaudeStatus.ps1', 'Start-ClaudeDesktopApp.ps1', 'Start-ClaudeTerminal.ps1', 'Uninstall-ClaudeSandbox.ps1', 'Update-ClaudeSandbox.ps1')
 
 # ---------------------------------------------------------------------------------------------
 # Bootstrap functions (also used from Windows PowerShell 5.1)

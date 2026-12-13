@@ -284,7 +284,7 @@ Start-Process "$env:ProgramFiles\PowerShell\7\pwsh.exe" -Verb RunAs -ArgumentLis
 
 **Parent paths and volume roots** can be traversed, listed and read (including their ACL), but nothing can be created, renamed or deleted in them. Node runs `lstat` on every path component, and esbuild (Angular, Vite) opens every ancestor directory with `GENERIC_READ`, which includes reading the ACL and extended attributes, and aborts with `Cannot read directory "../../..": Access is denied` if one is not listable. So the target user sees the names of the items directly inside these folders, but not their content. Installations from before this rule are brought up to date by the Check and Root tasks.
 
-**Writable trees.** Inside the Git and `claude` folders, administrator and SYSTEM only ever change the top folder and only read below it. The target user could otherwise place a junction to the sandbox's own scripts and have them opened up for it. The scripts never use `icacls /T`. Subfolders without inheritance there are only reported.
+**Writable trees.** Inside the Git and `claude` folders, administrator and SYSTEM only ever change the top folder and only read below it. The target user could otherwise place a junction to the sandbox's own scripts and have them opened up for it. The scripts never use `icacls /T`. Subfolders without inheritance there are only reported. For the same reason the grant for your account on the target user's temp folder and the repair of moved files (see "Files your account cannot open") run as the target user.
 
 **Password.** Random, 32 letters and digits, stored with DPAPI for your account in `%LOCALAPPDATA%\ClaudeSandbox\credential.xml`.
 
@@ -320,6 +320,21 @@ git config --global --add safe.directory E:/path/to/repo
 ```
 
 Use the exact spelling of the path, with forward slashes.
+
+## Files your account cannot open
+
+Files the target user creates directly in the Git folder inherit its rights, your account included. Many tools work differently: they write to `%TEMP%` first and then move the file into place, for example `mv` from `/tmp` in Git Bash. On the same volume a move keeps the ACL of the temp folder, and that only lists the target user, SYSTEM and Administrators. Your account can then neither read nor change the file. A Git folder on another volume than the target user's profile is not affected, because a move across volumes is a copy.
+
+The installation grants your account `Modify` on the target user's temp folder, as the target user. Files moved from there keep that entry. Files moved from other places in its profile are not covered.
+
+Files that are already affected: run this in the Claude terminal, as the target user, not from an elevated shell. `-WhatIf` only lists them:
+
+```powershell
+& "$env:ProgramData\ClaudeSandbox\Repair-ClaudeSandboxFileAccess.ps1" -Root E:\path\to\git -WhatIf
+& "$env:ProgramData\ClaudeSandbox\Repair-ClaudeSandboxFileAccess.ps1" -Root E:\path\to\git
+```
+
+It resets the ACL of every file and folder owned by the target user that is protected or lacks an entry its folder passes on, and it does not follow reparse points. It deliberately runs without admin rights: the target user can only reset what it owns, so a hard link it planted to a foreign file fails instead of opening that file up.
 
 ## Uninstall
 
