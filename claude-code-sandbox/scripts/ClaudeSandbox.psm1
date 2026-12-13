@@ -1711,10 +1711,25 @@ function Get-SandboxUserProcesses {
     Processes of the target user. -ExcludeProfileKeeper leaves out the idle keeper of Start-ClaudeTerminal.ps1:
     it holds no files and does nothing, and ending it would unload the profile halfway, so every later process
     as the target user in the same run would fail with Windows error 5 or get a temporary profile.
+    Only a process whose program and command line match Start-ProfileKeeper exactly counts as the keeper, so no
+    other process passes as it by naming the mutex somewhere in its command line.
     #>
     param([Parameter(Mandatory)][string]$Sid, [switch]$ExcludeProfileKeeper)
+    # Must match Start-ProfileKeeper in Start-ClaudeTerminal.ps1 exactly. The line is built the way .NET joins
+    # the ArgumentList there: the program in quotes, an argument with spaces in quotes.
+    $keeperCommand = '$c=$false;$m=New-Object Threading.Mutex($true,''Local\ClaudeSandboxProfileKeeper'',[ref]$c);if($c){[Threading.Thread]::Sleep(-1)}'
+    $keeperPath = Get-SandboxWindowsPowerShell
+    $keeperPrefix = "`"$keeperPath`" "
+    $keeperArguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command `"$keeperCommand`""
+    $isKeeper = {
+        param($process)
+        $line = [string]$process.CommandLine
+        # Paths compare without case, the arguments exactly.
+        return ($process.ExecutablePath -eq $keeperPath -and $line.Length -eq ($keeperPrefix.Length + $keeperArguments.Length) -and
+            $line.StartsWith($keeperPrefix, [StringComparison]::OrdinalIgnoreCase) -and $line.Substring($keeperPrefix.Length) -ceq $keeperArguments)
+    }
     $found = foreach ($process in Get-CimInstance -ClassName Win32_Process) {
-        if ($ExcludeProfileKeeper -and $process.Name -eq 'powershell.exe' -and $process.CommandLine -like '*Local\ClaudeSandboxProfileKeeper*') { continue }
+        if ($ExcludeProfileKeeper -and (& $isKeeper $process)) { continue }
         try {
             $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction Stop
             if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $Sid) { $process }

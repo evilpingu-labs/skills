@@ -70,6 +70,7 @@ function Start-ProfileKeeper {
     only one runs: a second one ends at once. It ends when you sign out.
     #>
     param([pscredential]$Credential)
+    # Get-SandboxUserProcesses in ClaudeSandbox.psm1 recognizes the keeper by this exact command line: change both together.
     $keeper = '$c=$false;$m=New-Object Threading.Mutex($true,''Local\ClaudeSandboxProfileKeeper'',[ref]$c);if($c){[Threading.Thread]::Sleep(-1)}'
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))
     foreach ($argument in '-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', $keeper) { $info.ArgumentList.Add($argument) }

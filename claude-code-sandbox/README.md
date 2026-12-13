@@ -345,6 +345,7 @@ Not reverted: ownership moved to Administrators (the script saves the list as `C
 - **Deep changes.** An allow set later deep inside a protected tree is only found by a new installation run.
 - **Script origin.** Installing from the repository takes over earlier manipulation of the scripts. The copy to `install\` only protects from then on.
 - **Running processes** of the target user keep old groups and open handles until they end.
+- **Profile keeper.** The installation does not end a process whose program and command line match the keeper exactly. A process of the target user that rewrites its own command line in memory can pass as the keeper and survive the run with old groups.
 - **Shadow copies** keep old permissions and may be readable for normal users. The script lists them and deletes them only if you agree.
 - **`System Volume Information` and `$RECYCLE.BIN`** keep only the deny from the root, their content is not checked one by one.
 - **Removable storage** is blocked by a per-user policy, which Windows Home may not evaluate.
